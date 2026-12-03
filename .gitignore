@@ -1,0 +1,18 @@
+# 依赖与构建产物（npm install / npm run build 可重新生成）
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 运行时数据：素材、输出片段、成片，体积大且因机器而异
+workspace/
+*.log
+
+# 本机缓存与临时产物：ComfyUI 节点定义缓存、画布状态、调试脚本与抽帧
+oi.json
+state.json
+.workbuddy/
+
+# 临时文件
+.tmp*
+.DS_Store
+Thumbs.db
