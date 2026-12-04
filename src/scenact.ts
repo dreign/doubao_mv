@@ -55,6 +55,11 @@ export const actionsOf = (cat?: string): ActionTemplate[] =>
 export const countScenes = (cat?: string) => scenesOf(cat).length;
 export const countActions = (cat?: string) => actionsOf(cat).length;
 
+/** 时间戳种子：取毫秒时间截的末 9 位。
+ *  写死的常量种子会让每次拆镜都抽出同一套顺序（模板库再大也只看得到开头那几组），
+ *  所以拆镜、重抽一律现取一个时间种子；末 9 位落在 1e9 以内，ComfyUI 的 noise_seed 直接吃。 */
+export const freshSeed = (): number => Number(String(Date.now()).slice(-9));
+
 export type PickOptions = {
   /** 只在这个场景类别里随机；空＝全池 */
   sceneCat?: string;
@@ -238,6 +243,8 @@ const ANGLE_EN: Record<string, string> = {
   正侧: 'framed from the side',
   过肩: 'over-the-shoulder framing with a soft foreground shoulder',
   背后侧: 'framed from behind and slightly to the side',
+  观众席仰角: 'framed from the audience level slightly below the stage',
+  台口侧后: 'framed from behind the stage lip with the band in soft foreground',
 };
 
 const MOVE_EN: Record<string, string> = {
@@ -256,6 +263,11 @@ const MOVE_EN: Record<string, string> = {
   快推: 'The camera pushes in with large amplitude at fast speed toward the face.',
   半圈环绕: 'The camera trucks left while panning right, arcing half a circle around the subject at slow speed.',
   快速横移: 'The camera trucks right with large amplitude at fast speed, the background streaking past.',
+  摇臂横掠: 'The crane sweeps across the stage from one side to the other, passing over the band before settling on the subject.',
+  台口环绕: 'The camera arcs along the stage lip, holding the subject, the band and the audience in the same frame.',
+  追光跟随: 'The follow spot travels with the subject while the camera tracks it at slow speed, keeping the face inside the beam.',
+  观众推进: 'The camera pushes slowly toward the stage from audience height while heads and shoulders in the crowd slip past the foreground.',
+  甩镜落拍: 'The camera whips toward the subject and lands dead on the beat.',
 };
 
 /** 把中文运镜对象翻成英文（按景别/机位/运动的原文反查 name）。

@@ -13,12 +13,16 @@ import {
   expandStory, fillStoryTemplate, DEFAULT_STORY_PROMPT, upgradeStoryTemplate,
 } from '../story';
 import {
-  planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt,
+  planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt, freshSeed,
   SCENE_TEMPLATES, ACTION_TEMPLATES, SCENE_ACTION_COMBOS, SCENE_CATEGORIES, ACTION_CATEGORIES,
   scenesOf, actionsOf, countScenes, countActions,
-  type SceneActionPair,
+  type SceneActionPair, type ActionTemplate,
 } from '../scenact';
 import { runShotWithRetry } from '../retry';
+import {
+  DEFAULT_STAGE_PROMPT, STAGE_PROPS, planStageActions, planStageProps, rerollStageAction, stageBeatEn,
+  type StageProp,
+} from '../stagecanvas';
 
 const SECTION_COLOR: Record<string, string> = {
   intro: '#94a3b8', verse: '#60a5fa', prechorus: '#a78bfa',
@@ -1680,6 +1684,9 @@ type BotShot = {
   sceneName?: string;
   actionId?: string;
   actionName?: string;
+  /** 舞台画布：本镜的舞台动作与（隔几镜才有的）现场道具 */
+  propId?: string;
+  propName?: string;
 };
 
 /** 单人 / 双人 / Pika6 / 故事版 / 场景×动作画布共用的实现。
@@ -1689,8 +1696,8 @@ type BotShot = {
  *  人物照着参考图的脸在每个模板场景里演一段模板动作，同一批镜头里尽量不重复。
  *  storyChain='pika'|'pi' 把故事画布固定成一条链（两个独立画布，不再需要回滚切换）；
  *  不传 storyChain 的是旧 storystage 节点，仍按 nodeData.workflowId 决定，兼容已保存的画布。 */
-function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct = false, storyChain }: {
-  duo?: boolean; pika?: boolean; story?: boolean; sceneAct?: boolean; storyChain?: 'pika' | 'pi';
+function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct = false, stage = false, storyChain }: {
+  duo?: boolean; pika?: boolean; story?: boolean; sceneAct?: boolean; stage?: boolean; storyChain?: 'pika' | 'pi';
 }) {
   const nodeId = useNodeId();
   const { fitView } = useReactFlow();
@@ -1700,14 +1707,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const edges = useCanvas((s) => s.edges);
   const allNodes = useCanvas((s) => s.nodes);
 
-  // 两条故事画布各锁一条链：Pika6 6 步 / pi-H3 2 步 DWD + Sage。旧 storystage 仍读节点里保存的选择。
-  // 场景×动作画布克隆故事 Pika 画布：同样锁 Pika6 6 步，只把「故事扩写」换成「场景×动作配对」。
+  // 舞台画布：pi-H3 2 步链，故事概要不再是输入，每镜由「运镜 + 舞台动作 + 偶发道具」拼成
   const storyWfId = storyChain === 'pika' ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot+piH3-DWD2';
-  const workflowId = String(nodeData?.workflowId || (story ? storyWfId : (pika || sceneAct) ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot'));
-  /** 产物前缀：两个故事画布与场景×动作画布分开，互不覆盖 */
-  const storyPrefix = storyChain === 'pika' ? 'storypika' : storyChain === 'pi' ? 'storypi' : sceneAct ? 'sceneact' : 'storystage';
-  /** story 与 sceneAct 都走「每镜一段扩写文字写进 {story}」的路径，只是文字来源不同 */
-  const storyLike = story || sceneAct;
+  const workflowId = String(nodeData?.workflowId || (stage ? 'Minimax+H3+bot+piH3-DWD2' : story ? storyWfId : (pika || sceneAct) ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot'));
+  /** 产物前缀：两个故事画布、场景×动作画布、舞台画布分开，互不覆盖 */
+  const storyPrefix = stage ? 'stagecanvas' : storyChain === 'pika' ? 'storypika' : storyChain === 'pi' ? 'storypi' : sceneAct ? 'sceneact' : 'storystage';
+  /** story / sceneAct / stage 都走「每镜一段文字写进 {story}」的路径，只是文字来源不同 */
+  const storyLike = story || sceneAct || stage;
   const [audioDur, setAudioDur] = useState(0);
   const [probeError, setProbeError] = useState('');
   const [start, setStart] = useState(String(nodeData?.audioStart ?? '0:00'));
@@ -1715,15 +1721,15 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [useSec, setUseSec] = useState(String(nodeData?.useSeconds ?? ''));
   const [count, setCount] = useState(String(nodeData?.shotCount ?? ''));
   const [mp, setMp] = useState(Number(nodeData?.megapixels ?? 0.6));
-  const [steps, setSteps] = useState(Number(nodeData?.steps ?? (pika || storyChain === 'pika' || sceneAct ? 6 : story ? 2 : 4)));
+  const [steps, setSteps] = useState(Number(nodeData?.steps ?? (stage ? 2 : pika || storyChain === 'pika' || sceneAct ? 6 : story ? 2 : 4)));
   const [aspect, setAspect] = useState(String(nodeData?.aspect ?? '9:16 (Portrait Widescreen)'));
-  const [seed0, setSeed0] = useState(Number(nodeData?.baseSeed ?? params.seed ?? 2026112501));
+  const [seed0, setSeed0] = useState(Number(nodeData?.baseSeed ?? params.seed ?? freshSeed()));
   const [tpl, setTpl] = useState((() => {
-    const cleaned = stripTextHallucination(stripVerticalMotion(stripOldWardrobe(String(nodeData?.prompt ?? (story ? DEFAULT_STORY_PROMPT : sceneAct ? DEFAULT_SCENEACT_PROMPT : DEFAULT_BOT_PROMPT)))));
+    const cleaned = stripTextHallucination(stripVerticalMotion(stripOldWardrobe(String(nodeData?.prompt ?? (stage ? DEFAULT_STAGE_PROMPT : story ? DEFAULT_STORY_PROMPT : sceneAct ? DEFAULT_SCENEACT_PROMPT : DEFAULT_BOT_PROMPT)))));
     // 老故事画布的「画面纯净无多余元素」会压制背景/配角，载入时升级成正向描述
-    // 故事 / 场景×动作画布都把演唱指令搬到人物描述后（旧模板排在句尾，模型会让人物全程闭嘴）；
-    // 场景×动作画布的提示词是全英文（02 §0），不能再往里插中文演唱句，直接用英文默认模板。
-    return story ? upgradeStoryTemplate(cleaned) : sceneAct ? cleaned : upgradeSingClause(cleaned);
+    // 故事 / 场景×动作 / 舞台画布都把演唱指令写到人物描述后（旧模板排在句尾，模型会让人物全程闭嘴）；
+    // 场景×动作与舞台画布的提示词是全英文（02 §0），不能再往里插中文演唱句，直接用英文默认模板。
+    return stage ? cleaned : story ? upgradeStoryTemplate(cleaned) : sceneAct ? cleaned : upgradeSingClause(cleaned);
   })());
   /** 场景预设：默认随机抽一个；拆分镜时写进每镜提示词，随节点持久化。
    *  故事画布例外——场景本来就写在故事概要里，不能再抽独立场景（否则会混入「地铁站」等无关场景文本）。
@@ -1743,7 +1749,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   }, []);
   /** 运镜风格与幅度：决定拆分镜时分配哪些景别/机位/运动 */
   const [motionStyle, setMotionStyle] = useState<MotionStyle>(
-    (['mix', 'story', 'emotion', 'stage'] as MotionStyle[]).includes(nodeData?.motionStyle) ? nodeData.motionStyle : 'mix',
+    (['mix', 'story', 'emotion', 'stage', 'concert'] as MotionStyle[]).includes(nodeData?.motionStyle)
+      ? nodeData.motionStyle
+      : stage ? 'concert' : 'mix',
   );
   const [motionEnergy, setMotionEnergy] = useState<0 | 1 | 2>(
     [0, 1, 2].includes(Number(nodeData?.motionEnergy)) ? (Number(nodeData.motionEnergy) as 0 | 1 | 2) : 1,
@@ -1782,7 +1790,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [showLib, setShowLib] = useState(true);
   /** 场景×动作画布：只在这些类别里随机（空＝全池随机） */
   const [sceneCat, setSceneCat] = useState<string>(String(nodeData?.sceneCat || ''));
-  const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat || ''));
+  const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat ?? (stage ? 'dance' : '')));
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
@@ -1814,6 +1822,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const ref1Name = (duo || pika || storyLike) ? String(orderedRefs[0]?.data?.imageName || nodeData?.refImage1Name || '') : '';
   const ref2 = duo ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
   const ref2Name = duo ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
+  /** 舞台画布：第二张连进来的图是「🎨 背景参考图」（舞台），作为 image2 传给工作流 */
+  const bgRef = stage ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
+  const bgRefName = stage ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
   const duoSwap = !!nodeData?.duoSwap;
   /** 上游连着几个「人物参考图」节点（用于提示用户还差几个） */
   const refLinked = orderedRefs.length;
@@ -1939,8 +1950,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const snapshotShotAssets = (): Partial<BotShot> => {
     const primary = (duo || pika || storyLike) ? ref1 : (assets.image?.path || '');
     const primaryName = (duo || pika || storyLike) ? ref1Name : (assets.image?.name || '');
-    const second = duo ? ref2 : (refImage2 || '');
-    const secondName = duo ? ref2Name : (refImage2Name || '');
+    const second = duo ? ref2 : stage ? bgRef : (refImage2 || '');
+    const secondName = duo ? ref2Name : stage ? bgRefName : (refImage2Name || '');
     return {
       refImage: primary,
       refImageName: primaryName,
@@ -1966,13 +1977,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 均分后每镜太短就先减镜数，避免出现 1 秒的碎片镜头
     while (n > 1 && Math.floor(avail / n) < Math.min(3, perSec)) n -= 1;
     const base = Math.floor(avail / n);
-    const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: seed0 });
+    // 场景×动作版：每次拆镜现取一个时间戳种子（没显式传种子时）。
+    // 以前沿用节点里写死的 baseSeed，点一百次「拆镜」也只会拿到同一套组合顺序。
+    const planSeed = (sceneAct || stage) ? (rerollSeed ?? freshSeed()) >>> 0 : seed0;
+    const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: planSeed });
     // 故事扩写：一段概要 → n 段逐镜故事，同 seed 可复现
-    const beats = story ? expandStory(synopsis, n, seed0, motions.map((m) => m.size)) : [];
-    // 场景×动作：n 镜排 n 对模板，同 seed 可复现；传 rerollSeed 用于「重抽」换一套组合
-    const pairs: SceneActionPair[] = sceneAct
-      ? planSceneActions(n, (rerollSeed ?? seed0) >>> 0, pickOpts)
-      : [];
+    const beats = story ? expandStory(synopsis, n, planSeed, motions.map((m) => m.size)) : [];
+    // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
+    const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, pickOpts) : [];
+    // 舞台画布：n 个舞台动作 + 隔 2~3 镜才出现一次的现场道具
+    const acts = stage ? planStageActions(n, planSeed, actionCat || 'dance') : [];
+    const props = stage ? planStageProps(n, planSeed) : [];
 
     const list: BotShot[] = [];
     let cur = s0;
@@ -1980,25 +1995,29 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const len = i === n - 1 ? (s0 + avail) - cur : base;
       if (len <= 0) break;
       const pair = pairs[i];
+      const act = acts[i];
+      const prop: StageProp | null = props[i] || null;
       const m = sceneAct ? sceneMotion(motions[i], pair?.sceneId) : motions[i];
       // 双人版：镜1图1、镜2图2、镜3图1…依次交替，随后每镜可手动改
       const person: 1 | 2 = duo ? (i % 2 === 0 ? 1 : 2) : 1;
-      const beatText = story ? (beats[i]?.text || '') : pair ? pair.text : '';
+      const beatText = story ? (beats[i]?.text || '') : stage ? stageBeatEn(act, prop) : pair ? pair.text : '';
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${m.label}${duo ? ` · 图${person}` : ''}`,
+        label: `镜${i + 1} · ${m.label}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
-        prompt: sceneAct ? fillSceneActPrompt(tpl, m, beatText)
+        prompt: (sceneAct || stage) ? fillSceneActPrompt(tpl, m, beatText)
           : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene),
         motion: m.text,
         motionLabel: m.label,
-        seed: seed0 + i,
+        seed: planSeed + i,
         status: 'idle',
         person,
         story: beatText,
         ...(pair
           ? { sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName }
           : {}),
+        ...(stage && act ? { actionId: act.id, actionName: act.name } : {}),
+        ...(stage && prop ? { propId: prop.id, propName: prop.name } : {}),
         // 素材自动绑定：拆镜那一刻的图与音频写进每一镜，后续可逐镜手改
         ...snapshotShotAssets(),
       });
@@ -2009,9 +2028,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     setError('');
     setNotice('');
     setOpen(null);
+    // 场景×动作版把这次的时间种子写回节点：界面「基准种子」与实际一致，重跑也复现这一批
+    if ((sceneAct || stage) && planSeed !== seed0) setSeed0(planSeed);
     persist({
       shots: list, result: null, audioStart: start, shotSeconds: perSec, shotCount: count, useSeconds: useSec,
-      megapixels: mp, steps, aspect, baseSeed: seed0, prompt: tpl, autoStitch, title, fade, outputName,
+      megapixels: mp, steps, aspect, baseSeed: planSeed, prompt: tpl, autoStitch, title, fade, outputName,
       motionStyle, motionEnergy, scene, synopsis, retry,
     });
     // 拆分后节点会突然变高，重新取景一次，否则底部按钮会被视口裁掉
@@ -2051,7 +2072,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     motionLabel: m.label,
     prompt: shot.motion && shot.prompt.includes(shot.motion)
       ? shot.prompt.replace(shot.motion, m.text)
-      : sceneAct ? fillSceneActPrompt(tpl, m, shot.story || '')
+      : (sceneAct || stage) ? fillSceneActPrompt(tpl, m, shot.story || '')
         : story ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene),
   });
 
@@ -2059,7 +2080,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const rerollMotions = () => {
     if (!shots.length) return;
     const ms = buildMotions(shots.length, {
-      style: motionStyle, energy: motionEnergy, seed: (Date.now() ^ seed0) >>> 0,
+      style: motionStyle, energy: motionEnergy, seed: freshSeed(),
     });
     const next = shots.map((s, i) => ({ ...s, ...applyMotion(s, sceneAct ? sceneMotion(ms[i], s.sceneId) : ms[i]) }));
     setShots(next);
@@ -2071,12 +2092,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot) return;
     let m = buildMotions(1, {
-      style: motionStyle, energy: motionEnergy, seed: (Date.now() ^ (idx * 7919) ^ seed0) >>> 0,
+      style: motionStyle, energy: motionEnergy, seed: (freshSeed() ^ (idx * 7919)) >>> 0,
     })[0];
     // 骰子偶尔会抽回原来那条，重试几次，避免「点了没反应」的错觉
     for (let k = 0; k < 4 && m.text === shot.motion; k++) {
       m = buildMotions(1, {
-        style: motionStyle, energy: motionEnergy, seed: (Date.now() + (k + 1) * 104729) >>> 0,
+        style: motionStyle, energy: motionEnergy, seed: (freshSeed() + (k + 1) * 104729) >>> 0,
       })[0];
     }
     // 场景×动作版：按场景的景别下限（地标要够远）把镜头拉开，动作幅度也吃得下
@@ -2113,13 +2134,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const rerollPairs = () => {
     if (!shots.length || !sceneAct) return;
     const used: string[] = [];
-    const pairs = planSceneActions(shots.length, (Date.now() ^ seed0) >>> 0, pickOpts);
+    const pairs = planSceneActions(shots.length, freshSeed(), pickOpts);
     const next = shots.map((s, i) => {
       let p = pairs[i];
       // 抽到的组合在本片里已经出现过就再抽一次（最多 6 次），保证这一批不撞旧镜
       let guard = 0;
       while (used.includes(`${p.sceneId}|${p.actionId}`) && guard < 6) {
-        p = planSceneActions(shots.length, (Date.now() + ++guard * 104729) >>> 0, pickOpts)[i];
+        p = planSceneActions(shots.length, (freshSeed() + ++guard * 104729) >>> 0, pickOpts)[i];
       }
       used.push(`${p.sceneId}|${p.actionId}`);
       return { ...s, ...applyPair(s, p) };
@@ -2133,9 +2154,46 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot || !sceneAct) return;
     const usedKeys = shots.filter((_, i) => i !== idx).map((s) => `${s.sceneId}|${s.actionId}`);
-    const pair = rerollPair((Date.now() ^ (idx * 7919) ^ seed0) >>> 0, usedKeys, shot.sceneId || '', shot.actionId || '', pickOpts);
+    const pair = rerollPair((freshSeed() ^ (idx * 7919)) >>> 0, usedKeys, shot.sceneId || '', shot.actionId || '', pickOpts);
     if (!pair) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyPair(s, pair) } : s));
+    setShots(next);
+    persist({ shots: next });
+  };
+
+  /** 舞台画布：换本镜动作（现场道具保留），提示词里就地替换旧的动作段 */
+  const applyStageAct = (shot: BotShot, act: ActionTemplate): Partial<BotShot> => {
+    const prop = STAGE_PROPS.find((p) => p.id === shot.propId) || null;
+    const text = stageBeatEn(act, prop);
+    return {
+      story: text,
+      actionId: act.id,
+      actionName: act.name,
+      label: `镜${shot.n} · ${shot.motionLabel || ''} · ${act.name}${prop ? ` · ${prop.name}` : ''}`,
+      prompt: shot.story && shot.prompt.includes(shot.story)
+        ? shot.prompt.replace(shot.story, text)
+        : fillSceneActPrompt(tpl, motionOf(shot), text),
+      status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
+    };
+  };
+
+  /** 重排整批动作：区间、种子、运镜、道具都不动，只换动作，相邻不撞招 */
+  const rerollStageActs = () => {
+    if (!shots.length || !stage) return;
+    const acts = planStageActions(shots.length, freshSeed(), actionCat || 'dance');
+    const next = shots.map((s, i) => (acts[i] ? { ...s, ...applyStageAct(s, acts[i]) } : s));
+    setShots(next);
+    persist({ shots: next });
+  };
+
+  /** 只重抽某一镜的动作：避开本镜原动作与同片其它镜用过的 */
+  const rerollStageAt = (idx: number) => {
+    const shot = shots[idx];
+    if (!shot || !stage) return;
+    const used = shots.filter((_, i) => i !== idx).map((s) => s.actionId || '');
+    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || 'dance');
+    if (!act) return;
+    const next = shots.map((s, i) => (i === idx ? { ...s, ...applyStageAct(s, act) } : s));
     setShots(next);
     persist({ shots: next });
   };
@@ -2146,7 +2204,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     p[roles.crop] = { start_time: shot.start, end_time: shot.end };
     p[roles.res] = { aspect_ratio: aspect, megapixels: Number(mp) || 0.6, multiple: 32 };
     p[roles.seed] = { noise_seed: shot.seed };
-    p[roles.combine] = { filename_prefix: `${(story || sceneAct) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}/S${shot.n}`, frame_rate: 24 };
+    p[roles.combine] = { filename_prefix: `${(story || sceneAct || stage) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}/S${shot.n}`, frame_rate: 24 };
     // Pika6 的 6 步写死在 ManualSigmas；pi-H3 的 2 步写死在 pi-Flow Scheduler + DWD 适配器。
     // 两条链都不要被画布上的「采样步数」覆盖，否则 2 步会被改成 6 步、进度估算也会失真。
     if (roles.sched && !pika && !storyLike) p[roles.sched] = { steps: Math.max(1, Math.round(steps)) };
@@ -2278,7 +2336,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         width: params.width,
         height: params.height,
         patch: patchFor({ ...shot, seed }),
-        outputName: `${(story || sceneAct) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
+        outputName: `${(story || sceneAct || stage) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
       });
       // runId 立刻落盘：刷新/关页后还能靠它接回这一镜
       setOne(idx, { runId });
@@ -2426,7 +2484,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const px = Math.max(0.1, Number(mp) || 0.6) / 0.6;
   // Pika Flex 的 fl2va 比 turbo 略快（6 步 0.6MP 实测 178s → 0.79）；pi-H3 2 步有 DWD 解码，实测约 196s → 1.45
   const perShotSec = Math.round(((8 + 80 * px) + Math.max(1, steps) * 23 * Math.pow(px, 1.4))
-    * (storyChain === 'pi' ? 1.45 : (pika || sceneAct) ? 0.79 : 1));
+    * ((storyChain === 'pi' || stage) ? 1.45 : (pika || sceneAct) ? 0.79 : 1));
   const totalSec = shots.length * perShotSec;
   // 单位别搞混：这里算的是秒，显示时换算成小时/分钟
   const estLabel = totalSec >= 3600
@@ -2435,17 +2493,19 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
   return (
     <NodeShell
-      label={String(nodeData?.label || (sceneAct ? '🎬 场景×动作画布'
+      label={String(nodeData?.label || (stage ? '🎤 舞台画布'
+        : sceneAct ? '🎬 场景×动作画布'
         : storyChain === 'pika' ? '📖 故事 Pika 画布' : storyChain === 'pi' ? '⚡ 故事 pi 画布'
         : story ? '📖 故事 bot 画布' : duo ? '👥 双人bot导演台' : pika ? '🎞 Pika6 bot 导演台' : 'bot 导演台'))}
-      icon={sceneAct ? '🎬' : storyChain === 'pi' ? '⚡' : story ? '📖' : duo ? '👥' : pika ? '🎞' : '🎬'}
-      accent={sceneAct ? '#f97316' : storyChain === 'pika' ? '#38bdf8' : story ? '#fbbf24' : duo ? '#f472b6' : pika ? '#38bdf8' : '#a78bfa'}
+      icon={stage ? '🎤' : sceneAct ? '🎬' : storyChain === 'pi' ? '⚡' : story ? '📖' : duo ? '👥' : pika ? '🎞' : '🎬'}
+      accent={stage ? '#e879f9' : sceneAct ? '#f97316' : storyChain === 'pika' ? '#38bdf8' : story ? '#fbbf24' : duo ? '#f472b6' : pika ? '#38bdf8' : '#a78bfa'}
       width={430}>
       <Handle type="target" position={Position.Left} id="in" />
       <Handle type="source" position={Position.Right} id="out" />
 
       <div className="muted tiny-text" style={{ marginBottom: 6 }}>
-        {sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景（${SCENE_CATEGORIES.length} 类）× ${ACTION_TEMPLATES.length} 个有脸动作（${ACTION_CATEGORIES.length} 类）随机配对，可只在一类里随机 → 人物照参考图的脸演（Pika6 6步）`
+        {stage ? `人物（图1）+ 舞台背景（图2）→ 每镜排运镜、舞台动作与偶发道具 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}）`
+          : sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景（${SCENE_CATEGORIES.length} 类）× ${ACTION_TEMPLATES.length} 个有脸动作（${ACTION_CATEGORIES.length} 类）随机配对，可只在一类里随机 → 人物照参考图的脸演（Pika6 6步）`
           : story ? `写一段故事概要 → 拆镜时自动润色改写到每一镜 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}）`
           : duo ? '两位人物交替出镜：逐镜指定图1/图2，按 MP3 时长拆镜，逐镜跑 '
           : pika ? 'Pika H3 Flex 6 步（lcm + ManualSigmas，步数固定）：按 MP3 时长拆镜，逐镜跑 '
@@ -2541,8 +2601,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         <span className="muted tiny-text" title="景别、机位、运动三项都在轮换，相邻两镜不会用同一个机位">共 {MOTION_COMBOS} 种机位组合</span>
       </div>
 
-      {(pika || sceneAct) ? (
-        /* Pika6 / 场景×动作版：人物图来自上游「👤 人物参考图」节点（取先连的那一个） */
+      {(pika || sceneAct || stage) ? (
+        /* Pika6 / 场景×动作 / 舞台画布：人物图来自上游「👤 人物参考图」节点（取先连的那一个） */
         <>
           <div className="duo-refs mt8">
             <div className="duo-ref" style={{ maxWidth: 160 }}>
@@ -2552,13 +2612,27 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   : <span className="duo-ref-empty">未连接</span>}
               </div>
               <div className="duo-ref-cap">
-                <b>人物</b>
+                <b>{stage ? '人物（图1）' : '人物'}</b>
                 <span title={ref1Name}>{ref1 ? ref1Name.slice(-14) : '—'}</span>
               </div>
             </div>
+            {stage && (
+              <div className="duo-ref" style={{ maxWidth: 160 }}>
+                <div className="duo-ref-pic">
+                  {bgRef
+                    ? <img src={mediaUrl(bgRef)} alt="背景参考图" title={bgRefName} />
+                    : <span className="duo-ref-empty">未连接</span>}
+                </div>
+                <div className="duo-ref-cap">
+                  <b>舞台（图2）</b>
+                  <span title={bgRefName}>{bgRef ? bgRefName.slice(-14) : '可选'}</span>
+                </div>
+              </div>
+            )}
           </div>
           <div className="muted tiny-text mt4">
             {ref1 ? '人物参考图就绪' : `把「👤 人物参考图」节点连到本节点（已连 ${refLinked} 个）`}
+            {stage && (bgRef ? ' · 背景参考图就绪' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）')}
           </div>
         </>
       ) : duo ? (
@@ -2644,35 +2718,40 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         </>
       )}
 
-      {sceneAct && (
+      {(sceneAct || stage) && (
         <>
-          <div className="muted tiny-text mt4" title="这条画布克隆故事 Pika 画布，专用一条模型链">
-            模型链固定：<b>{workflowId}</b>（Pika6 6步，产物前缀 <b>{storyPrefix}</b> ）
+          <div className="muted tiny-text mt4" title="舞台画布专用一条模型链，与故事画布、场景×动作画布互不覆盖">
+            模型链固定：<b>{workflowId}</b>（{stage ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}，产物前缀 <b>{storyPrefix}</b> ）
           </div>
           <div className="bot-stat" style={{ marginTop: 8 }}>
-            <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>
+            {sceneAct && <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>}
             <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>
-            <span>组合 {SCENE_ACTION_COMBOS}</span>
+            {stage && <span>道具 {STAGE_PROPS.length}（隔 2~3 镜一件）</span>}
+            {sceneAct && <span>组合 {SCENE_ACTION_COMBOS}</span>}
             {shots.length > 0 && <span className="bot-stat-hi">已排 {shots.length} 镜</span>}
           </div>
 
-          <div className="lib-head mt8">🎲 场景：在哪一类里随机</div>
-          <div className="lib-chips">
-            <button className={`bot-chip${sceneCat ? '' : ' on'}`} disabled={busy}
-              title="全池随机：所有类别一起抽"
-              onClick={() => { setSceneCat(''); persist({ sceneCat: '' }); }}>
-              🌐 全部 {SCENE_TEMPLATES.length}
-            </button>
-            {SCENE_CATEGORIES.map((c) => (
-              <button key={c.id} className={`bot-chip${sceneCat === c.id ? ' on' : ''}`} disabled={busy}
-                title={`${c.tip}（选它＝只在这一类里抽场景）`}
-                onClick={() => { setSceneCat(c.id); persist({ sceneCat: c.id }); }}>
-                {c.emoji} {c.name} {countScenes(c.id)}
-              </button>
-            ))}
-          </div>
+          {sceneAct && (
+            <>
+              <div className="lib-head mt8">🎲 场景：在哪一类里随机</div>
+              <div className="lib-chips">
+                <button className={`bot-chip${sceneCat ? '' : ' on'}`} disabled={busy}
+                  title="全池随机：所有类别一起抽"
+                  onClick={() => { setSceneCat(''); persist({ sceneCat: '' }); }}>
+                  🌐 全部 {SCENE_TEMPLATES.length}
+                </button>
+                {SCENE_CATEGORIES.map((c) => (
+                  <button key={c.id} className={`bot-chip${sceneCat === c.id ? ' on' : ''}`} disabled={busy}
+                    title={`${c.tip}（选它＝只在这一类里抽场景）`}
+                    onClick={() => { setSceneCat(c.id); persist({ sceneCat: c.id }); }}>
+                    {c.emoji} {c.name} {countScenes(c.id)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
-          <div className="lib-head mt8">🎲 动作：在哪一类里随机</div>
+          <div className="lib-head mt8">{stage ? '💃 动作：本镜跳/演哪一类' : '🎲 动作：在哪一类里随机'}</div>
           <div className="lib-chips">
             <button className={`bot-chip${actionCat ? '' : ' on'}`} disabled={busy}
               title="全池随机：所有类别一起抽"
@@ -2689,35 +2768,51 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           </div>
 
           <div className="muted tiny-text mt4">
-            规则：每镜取 <b>一个场景</b> + <b>一个动作</b> 配对；类别只影响「从哪抽」，
-            <b>全部</b>＝全池随机，选某一类＝只在这一类里随机。同一轮内场景与动作各只出现一次，
-            相邻两镜不撞景也不撞招，同一条组合整片不重复。人物永远是参考图里那张脸，在每个模板场景里演一次模板动作。
-            每镜按场景卡景别下限：普通场景不低于半身中景，地标/巨构不低于中全景或全景。
-            {shots.length ? ' 改完类别点「🎲 重新配对」才生效。' : ' 选好类别再点「拆镜并配对场景×动作」。'}
+            {stage ? (
+              <>
+                规则：每镜取 <b>一个动作</b> + 一套 <b>演唱会运镜</b>；动作类别只影响「从哪抽」，
+                <b>全部</b>＝全池随机。现场道具（观众荧光棒、舞台烟雾、冷焰火…）不是每镜都有——
+                默认<b>隔 2~3 镜才来一件</b>，第一件也不会出现在镜1。
+                人物始终是图1那张脸，站在图2的舞台上唱，身后乐队一直在演奏（乐手只做虚化背景，不抢脸）。
+                {shots.length ? ' 改完类别点「🎲 重排动作」才生效。' : ' 选好类别再点「拆镜并排动作」。'}
+              </>
+            ) : (
+              <>
+                规则：每镜取 <b>一个场景</b> + <b>一个动作</b> 配对；类别只影响「从哪抽」，
+                <b>全部</b>＝全池随机，选某一类＝只在这一类里随机。同一轮内场景与动作各只出现一次，
+                相邻两镜不撞景也不撞招，同一条组合整片不重复。人物永远是参考图里那张脸，在每个模板场景里演一次模板动作。
+                每镜按场景卡景别下限：普通场景不低于半身中景，地标/巨构不低于中全景或全景。
+                {shots.length ? ' 改完类别点「🎲 重新配对」才生效。' : ' 选好类别再点「拆镜并配对场景×动作」。'}
+              </>
+            )}
           </div>
           <div className="row gap8 mt8">
             <button className="btn" onClick={() => setShowLib((v) => !v)}
               title="按类别列出全部模板：点任意一条名字，提示条会给出中文描述与写进提示词的英文">
-              {showLib ? '▾ 收起模板库' : `▸ 展开模板库（${SCENE_TEMPLATES.length} 场景 / ${ACTION_TEMPLATES.length} 动作）`}
+              {showLib ? '▾ 收起模板库' : stage ? `▸ 展开模板库（${ACTION_TEMPLATES.length} 动作 / ${STAGE_PROPS.length} 道具）` : `▸ 展开模板库（${SCENE_TEMPLATES.length} 场景 / ${ACTION_TEMPLATES.length} 动作）`}
             </button>
             {showLib && <span className="muted tiny-text">点名字看中文描述 + 英文提示词</span>}
           </div>
           {showLib && (
             <>
-              <div className="lib-head mt8">🏞 场景 {SCENE_TEMPLATES.length} 个 · 按类别</div>
-              {SCENE_CATEGORIES.map((c) => (
-                <div key={c.id}>
-                  <div className="muted tiny-text mt4">{c.emoji} <b>{c.name}</b>（{countScenes(c.id)}）· {c.tip}</div>
-                  <div className="lib-list">
-                    {scenesOf(c.id).map((s, i) => (
-                      <button key={s.id} className="bot-chip" title={s.text}
-                        onClick={() => setNotice(`场景「${c.name}」${i + 1}. ${s.name}：${s.text}｜${s.en}`)}>
-                        {i + 1}. {s.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
+              {sceneAct && (
+                <>
+                  <div className="lib-head mt8">🏞 场景 {SCENE_TEMPLATES.length} 个 · 按类别</div>
+                  {SCENE_CATEGORIES.map((c) => (
+                    <div key={c.id}>
+                      <div className="muted tiny-text mt4">{c.emoji} <b>{c.name}</b>（{countScenes(c.id)}）· {c.tip}</div>
+                      <div className="lib-list">
+                        {scenesOf(c.id).map((s, i) => (
+                          <button key={s.id} className="bot-chip" title={s.text}
+                            onClick={() => setNotice(`场景「${c.name}」${i + 1}. ${s.name}：${s.text}｜${s.en}`)}>
+                            {i + 1}. {s.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
               <div className="lib-head mt8">💃 动作 {ACTION_TEMPLATES.length} 个（每个都带脸）· 按类别</div>
               {ACTION_CATEGORIES.map((c) => (
                 <div key={c.id}>
@@ -2732,6 +2827,19 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   </div>
                 </div>
               ))}
+              {stage && (
+                <>
+                  <div className="lib-head mt8">🎪 现场道具 {STAGE_PROPS.length} 件 · 隔 2~3 镜才来一件</div>
+                  <div className="lib-list">
+                    {STAGE_PROPS.map((p, i) => (
+                      <button key={p.id} className="bot-chip" title={p.en}
+                        onClick={() => setNotice(`道具 ${i + 1}. ${p.name}｜${p.en}`)}>
+                        {i + 1}. {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </>
           )}
         </>
@@ -2745,12 +2853,16 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             title={p.desc} onClick={() => { setScene(p.desc); persist({ scene: p.desc }); }}>{p.name}</button>
         ))}
       </div>}
-      <label className="bot-line" title={sceneAct
+      <label className="bot-line" title={stage
+        ? '舞台画布占位符：{story} 本镜「动作 + 现场道具」整段（英文）/ {motion} 整套运镜（英文）/ {size} 景别 / {angle} 机位 / {move} 镜头运动。全套提示词必须是英文（中文会被 H3 当台词念出来）'
+        : sceneAct
         ? '场景×动作占位符：{story} 本镜的「场景 + 动作」整段（英文）/ {motion} 整套运镜（英文）/ {size} 景别 / {angle} 机位 / {move} 镜头运动。这套提示词按规范必须全英文（中文会被 H3 当台词念出来）'
         : story
           ? '故事版占位符：{story} 本镜扩写后的故事段落 / {motion} 整套运镜 / {size} 景别 / {angle} 机位 / {move} 镜头运动'
           : '可用占位符：{motion} 整套运镜 / {scene} 当前场景 / {size} 景别 / {angle} 机位 / {move} 镜头运动。想完全自己写机位就只留 {size} 和 {angle}'}>
-        {sceneAct ? (
+        {stage ? (
+          <>提示词模板（<code>{'{story}'}</code> 本镜动作与道具、<code>{'{motion}'}</code> 整套运镜，也可拆用 <code>{'{size}'}</code> <code>{'{angle}'}</code> <code>{'{move}'}</code>）</>
+        ) : sceneAct ? (
           <>提示词模板（<code>{'{story}'}</code> 本镜场景与动作、<code>{'{motion}'}</code> 整套运镜，也可拆用 <code>{'{size}'}</code> <code>{'{angle}'}</code> <code>{'{move}'}</code>）</>
         ) : story ? (
           <>提示词模板（<code>{'{story}'}</code> 本镜故事、<code>{'{motion}'}</code> 整套运镜，也可拆用 <code>{'{size}'}</code> <code>{'{angle}'}</code> <code>{'{move}'}</code>）</>
@@ -2762,10 +2874,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       <div className="row gap8 mt8" style={{ flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => split()} disabled={!audioDur || busy}>
-          {sceneAct ? '🧩 拆镜并配对场景×动作' : story ? '🧩 拆镜并改写故事' : '🧩 按 MP3 拆分镜'}</button>
+          {stage ? '🧩 拆镜并排动作+道具' : sceneAct ? '🧩 拆镜并配对场景×动作' : story ? '🧩 拆镜并改写故事' : '🧩 按 MP3 拆分镜'}</button>
         {shots.length > 0 && (
           <button className="btn" onClick={rerollMotions} disabled={busy}
             title="保留每镜的区间与种子，只重新分配景别/机位/运动；已生成的片段不会失效，可只重跑不喜欢的镜">🎲 重排运镜</button>
+        )}
+        {stage && shots.length > 0 && (
+          <button className="btn" onClick={rerollStageActs} disabled={busy}
+            title="保留每镜的区间、种子、运镜与道具，只重新分配动作；相邻两镜不撞招">🎲 重排动作</button>
         )}
         {sceneAct && shots.length > 0 && (
           <button className="btn" onClick={rerollPairs} disabled={busy}
@@ -2860,11 +2976,32 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                         disabled={busy} onClick={() => rerollPairAt(i)}>🎲</button>
                     </div>
                   )}
+                  {stage && (
+                    <div className="bot-shot-motion" style={{ flexWrap: 'wrap' }}>
+                      <span className="muted tiny-text">动作</span>
+                      <button className="bot-chip on" title={s.story || ''} style={{ cursor: 'default' }}>{s.actionName || '—'}</button>
+                      {!!s.propName && (
+                        <>
+                          <span className="muted tiny-text">道具</span>
+                          <button className="bot-chip on" title="现场道具：隔 2~3 镜才来一件，不会每镜都有" style={{ cursor: 'default' }}>{s.propName}</button>
+                        </>
+                      )}
+                      <button className="bot-mini" title="只重抽这一镜的舞台动作（道具、区间、种子、运镜都不变）"
+                        disabled={busy} onClick={() => rerollStageAt(i)}>🎲</button>
+                    </div>
+                  )}
+                  {stage && !!s.refImage2 && (
+                    <div className="bot-shot-meta">
+                      <span title={s.refImage2}>🎨 {s.refImage2Name || '已绑定背景舞台图'}</span>
+                    </div>
+                  )}
                   {storyLike && (
-                    <label className="bot-line" title={sceneAct
+                    <label className="bot-line" title={stage
+                      ? '这一镜的「舞台动作 + 现场道具」整段（英文，按 02 §0 提示词必须全英文）；改这里只影响本镜，重排运镜/动作都不会覆盖'
+                      : sceneAct
                       ? '这一镜的「场景 + 动作」整段（英文，按 02 §0 提示词必须全英文）；改这里只影响本镜，重排运镜也不会覆盖'
                       : '这一镜由故事概要润色扩写而来；改这里只影响本镜，重排运镜也不会覆盖'}>
-                      <span className="muted tiny-text">{sceneAct ? '本镜场景×动作（英文，可单独改写）' : '本镜故事（可单独改写）'}</span>
+                      <span className="muted tiny-text">{stage ? '本镜动作与道具（英文，可单独改写）' : sceneAct ? '本镜场景×动作（英文，可单独改写）' : '本镜故事（可单独改写）'}</span>
                       <textarea className="bot-shot-prompt" rows={3} value={s.story || ''}
                         onChange={(e) => {
                           const v = e.target.value;
@@ -2966,6 +3103,8 @@ export const StoryStageNode = () => <BotStageNodeInner story />;
 export const StoryPikaStageNode = () => <BotStageNodeInner story storyChain="pika" />;
 /** 故事 pi 画布：pi-H3 2 步 DWD + Sage，产物前缀 storypi */
 export const StoryPiStageNode = () => <BotStageNodeInner story storyChain="pi" />;
+/** 舞台画布：人物图 + 背景舞台图，演唱会运镜 + 舞台动作 + 偶发现场道具（原故事 pi 画布改造） */
+export const StageCanvasStageNode = () => <BotStageNodeInner stage />;
 /** 场景×动作画布：克隆故事 Pika 画布（Pika6 6 步），把故事扩写换成「6 类 × 30 景 / 6 类 × 30 动作」随机配对 */
 export const SceneActStageNode = () => <BotStageNodeInner sceneAct />;
 
@@ -3118,6 +3257,7 @@ export const nodeTypes = {
   storystage: StoryStageNode,
   storypikastage: StoryPikaStageNode,
   storypistage: StoryPiStageNode,
+  stagecanvasstage: StageCanvasStageNode,
   sceneactstage: SceneActStageNode,
 };
 

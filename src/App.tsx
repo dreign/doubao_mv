@@ -11,13 +11,13 @@ import type { JobState } from './types';
 import './styles.css';
 
 const ALLOWED: Record<NodeKind, NodeKind[]> = {
-  image: ['analyze', 'botstage'], refimage: ['duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'workflow'],
+  image: ['analyze', 'botstage'], refimage: ['duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage', 'workflow'],
   videoref: ['workflow'],
-  audio: ['analyze', 'botstage', 'duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage'], lyrics: ['analyze'],
+  audio: ['analyze', 'botstage', 'duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage'], lyrics: ['analyze'],
   analyze: ['storyboard'], storyboard: ['keyframe'], keyframe: ['generate'],
   generate: ['export'], export: [], workflow: ['stitch'], stitch: [],
   botstage: ['stitch'], duostage: ['stitch'], pikastage: ['stitch'], storystage: ['stitch'],
-  storypikastage: ['stitch'], storypistage: ['stitch'], sceneactstage: ['stitch'],
+  storypikastage: ['stitch'], storypistage: ['stitch'], sceneactstage: ['stitch'], stagecanvasstage: ['stitch'],
 };
 
 /** 时间轴缩略视频：默认展示首帧，悬停播放、移出暂停，避免所有镜头同时解码 */
@@ -307,7 +307,7 @@ function Canvas() {
             <option value="pikastage">🎞 Pika6 bot 导演台</option>
             <option value="storypikastage">📖 故事 Pika 画布</option>
             <option value="sceneactstage">🎬 场景×动作画布</option>
-            <option value="storypistage">⚡ 故事 pi 画布</option>
+            <option value="stagecanvasstage">🎤 舞台画布</option>
             <option value="storystage">📖 故事 bot 画布（旧）</option>
           </select>
           <button className="btn" onClick={() => newCanvas('storyboard')} disabled={presetBusy}
@@ -338,9 +338,9 @@ function Canvas() {
             title="载入场景×动作画布：180 个背景场景（6 类，每类 30）× 180 个有脸动作（6 类，每类 30）随机配对，可在单个类别里随机，也可全池随机；人物照参考图的脸演；固定 Pika6 6 步，产物前缀 sceneact">
             {presetBusy ? '载入中…' : '🎬 场景×动作画布'}
           </button>
-          <button className="btn" onClick={() => newCanvas('story-pi')} disabled={presetBusy}
-            title="载入故事 pi 画布：故事概要 → 拆镜扩写到每镜 → 逐镜生成。固定 pi-H3 2 步 DWD + Sage，产物前缀 storypi">
-            {presetBusy ? '载入中…' : '⚡ 故事 pi 画布'}
+          <button className="btn" onClick={() => newCanvas('stage-canvas')} disabled={presetBusy}
+            title="载入舞台画布（原故事 pi 画布改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜、舞台动作与隔 2~3 镜才出现一次的现场道具（观众荧光棒、舞台烟雾、冷焰火…）；人物开口唱、身后乐队一直在演奏。固定 pi-H3 2 步 DWD + Sage，产物前缀 stagecanvas">
+            {presetBusy ? '载入中…' : '🎤 舞台画布'}
           </button>
           <button className="btn" onClick={() => fitView({ padding: 0.15, duration: 500 })}>适应画布</button>
           <button className="btn" onClick={deleteSelection} disabled={!selectedCount}
@@ -381,7 +381,9 @@ function Canvas() {
                 : k === 'storystage' ? '#fbbf24'
                 : k === 'storypikastage' ? '#38bdf8'
                 : k === 'storypistage' ? '#fbbf24'
-                : k === 'sceneactstage' ? '#f97316'                : k === 'refimage' ? '#f9a8d4'
+                : k === 'sceneactstage' ? '#f97316'
+                : k === 'stagecanvasstage' ? '#e879f9'
+                : k === 'refimage' ? '#f9a8d4'
                 : k === 'videoref' ? '#38bdf8'
                 : k === 'workflow' ? '#818cf8' : '#93c5fd';
             }} />

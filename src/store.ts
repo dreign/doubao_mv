@@ -5,7 +5,7 @@ import type { Asset, AssetKind, Analysis, Params, Shot, JobState, Keyframe, Work
 import { DEFAULT_PARAMS } from './types';
 import { pickRandomScene } from './scenes';
 
-export type NodeKind = 'image' | 'refimage' | 'videoref' | 'audio' | 'lyrics' | 'analyze' | 'storyboard' | 'keyframe' | 'generate' | 'export' | 'workflow' | 'stitch' | 'botstage' | 'duostage' | 'pikastage' | 'storystage' | 'storypikastage' | 'storypistage' | 'sceneactstage';
+export type NodeKind = 'image' | 'refimage' | 'videoref' | 'audio' | 'lyrics' | 'analyze' | 'storyboard' | 'keyframe' | 'generate' | 'export' | 'workflow' | 'stitch' | 'botstage' | 'duostage' | 'pikastage' | 'storystage' | 'storypikastage' | 'storypistage' | 'sceneactstage' | 'stagecanvasstage';
 
 /** 片名默认从 MP3 文件名取：去掉扩展名，以及上传时加的 `audio_<时间戳>_` 前缀 */
 export function songTitleFromAsset(asset: Asset | null): string {
@@ -438,7 +438,7 @@ export const useCanvas = create<CanvasState>((set, get) => ({
       stitch: '拼接成片', botstage: 'bot 导演台', duostage: '👥 双人bot导演台',
       pikastage: '🎞 Pika6 bot 导演台', storystage: '📖 故事 bot 画布（旧）',
       storypikastage: '📖 故事 Pika 画布', storypistage: '⚡ 故事 pi 画布',
-      sceneactstage: '🎬 场景×动作画布',
+      sceneactstage: '🎬 场景×动作画布', stagecanvasstage: '🎤 舞台画布',
     };
     const n = get().nodes.length;
     set({

@@ -376,6 +376,77 @@ function storyBotCanvas({ workspace, variant = 'pi' }) {
 const storyPikaBot = ({ workspace }) => storyBotCanvas({ workspace, variant: 'pika' });
 const storyPiBot = ({ workspace }) => storyBotCanvas({ workspace, variant: 'pi' });
 
+/** 舞台画布（由「故事 pi 画布」改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜、舞台动作，
+ *  现场道具（观众荧光棒 / 舞台烟雾 / 冷焰火…）隔 2~3 镜才来一件。
+ *  去掉故事概要（不再扩写故事），保留运镜与动作；图1＝人物、图2＝背景舞台（edges 顺序决定编号）。
+ *  固定 pi-H3 2 步 DWD + Sage，产物前缀 stagecanvas。 */
+function stageCanvas({ workspace }) {
+  const workflowId = 'Minimax+H3+bot+piH3-DWD2';
+  const prefix = 'stagecanvas';
+  const kind = 'stagecanvasstage';
+  const label = '🎤 舞台画布';
+  const videoName = 'StageMV_长视频';
+  const assetsDir = path.join(workspace, 'assets');
+  const audio = firstFile(assetsDir, (f) => /\.(mp3|m4a|wav)$/i.test(f));
+  const node = (id, kind, label, x, y, data = {}) => ({ id, type: kind, position: { x, y }, data: { kind, label, ...data } });
+  // 随机种子用时间戳（末 9 位），每次载入都不一样，避免每次生成同一批画面
+  const baseSeed = Number(String(Date.now()).slice(-9));
+
+  const nodes = [
+    node(`${prefix}-ref`, 'refimage', '👤 人物参考图', -400, 40),
+    node(`${prefix}-bg`, 'refimage', '🎨 背景参考图（舞台）', -400, 340),
+    node(`${prefix}-audio`, 'audio', '① 歌曲 MP3', 0, 40),
+    node(`${prefix}-stage`, kind, label, 380, 80, {
+      workflowId,
+      audioStart: '0:00',
+      shotSeconds: 8,
+      shotCount: '',
+      megapixels: 0.6,
+      steps: 2,
+      aspect: '9:16 (Portrait Widescreen)',
+      baseSeed,
+      autoStitch: true,
+      title: '',
+      fade: 0.6,
+      outputName: videoName,
+      shots: [],
+    }),
+    node(`${prefix}-stitch`, 'stitch', '⑩ 拼接成片（可选）', 940, 80, {
+      start: '0:00', title: '', fade: 0.6, outputName: `${videoName}_拼接`,
+    }),
+  ];
+  // 先连人物、后连背景 —— orderedRefs 按 edges 顺序编号，图1 必须是人物
+  const edges = [
+    { id: `e-${prefix}-ref`, source: `${prefix}-ref`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#f9a8d4' } },
+    { id: `e-${prefix}-bg`, source: `${prefix}-bg`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#e879f9' } },
+    { id: `e-${prefix}-aud`, source: `${prefix}-audio`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#60a5fa' } },
+    { id: `e-${prefix}-out`, source: `${prefix}-stage`, sourceHandle: 'out', target: `${prefix}-stitch`, targetHandle: 'in', animated: true, style: { stroke: '#e879f9' } },
+  ];
+  const missing = [];
+  if (!audio) missing.push('歌曲 MP3（workspace/assets）');
+
+  return {
+    id: 'stage-canvas',
+    name: '🎤 舞台画布 · 演唱会（pi-H3 2步 + 背景参考图）',
+    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞台动作 + 隔 2~3 镜一次的现场道具」；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。固定 pi-H3 2步 DWD + Sage，产物前缀 stagecanvas，约 3 分钟/镜。',
+    workflowId,
+    nodes,
+    edges,
+    shots: [],
+    assets: {
+      image: null,
+      audio: audio ? { name: path.basename(audio), path: audio, url: assetUrl(audio, 'assets') } : null,
+      lyrics: null,
+    },
+    params: {
+      width: 608, height: 1056, fps: 24, turbo: true, steps: 2,
+      seed: baseSeed, useLyrics: false, burnSubs: false, duration: 0,
+      scene: '',
+    },
+    missing,
+  };
+}
+
 /** 场景×动作画布：克隆「故事 Pika 画布」，把「故事概要 → 扩写」换成
  *  「背景场景池 × 30 个有脸动作」随机配对（配对逻辑在前端 src/scenact.ts）。
  *  模型链与故事 Pika 完全一致（Pika6 6 步 fl2va + lcm + ManualSigmas），产物前缀 sceneact，
@@ -387,6 +458,8 @@ function sceneActCanvas({ workspace }) {
   const assetsDir = path.join(workspace, 'assets');
   const audio = firstFile(assetsDir, (f) => /\.(mp3|m4a|wav)$/i.test(f));
   const node = (id, kind, label, x, y, data = {}) => ({ id, type: kind, position: { x, y }, data: { kind, label, ...data } });
+  // 时间戳种子：写死的常量会让每次载入画布都抽到同一套「场景 × 动作」顺序
+  const seedNow = Number(String(Date.now()).slice(-9));
 
   const nodes = [
     node(`${prefix}-ref`, 'refimage', '👤 人物参考图（脸由它定）', -380, 80),
@@ -399,7 +472,7 @@ function sceneActCanvas({ workspace }) {
       megapixels: 0.6,
       steps: 6,
       aspect: '9:16 (Portrait Widescreen)',
-      baseSeed: 2026120201,
+      baseSeed: seedNow,
       autoStitch: true,
       title: '',
       fade: 0.6,
@@ -433,7 +506,7 @@ function sceneActCanvas({ workspace }) {
     },
     params: {
       width: 608, height: 1056, fps: 24, turbo: true, steps: 6,
-      seed: 2026120201, useLyrics: false, burnSubs: false, duration: 0,
+      seed: seedNow, useLyrics: false, burnSubs: false, duration: 0,
       scene: '',
     },
     missing,
@@ -573,4 +646,4 @@ function motionTransfer({ workspace, workflowId = 'Minimax+H3+动作迁移' }) {
   };
 }
 
-module.exports = { botMvCanvas, botMvAuto, botDuo, botPika6, storyBotCanvas, storyPikaBot, storyPiBot, storyBot, sceneActCanvas, motionTransfer, storyboardFlow, SHOTS };
+module.exports = { botMvCanvas, botMvAuto, botDuo, botPika6, storyBotCanvas, storyPikaBot, storyPiBot, storyBot, sceneActCanvas, stageCanvas, motionTransfer, storyboardFlow, SHOTS };

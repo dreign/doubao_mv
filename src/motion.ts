@@ -7,7 +7,7 @@
  * 与 UI 无关，可以单独跑测试（scripts/motion-check.mjs）。
  */
 
-export type MotionStyle = 'mix' | 'story' | 'emotion' | 'stage';
+export type MotionStyle = 'mix' | 'story' | 'emotion' | 'stage' | 'concert';
 export type Piece = {
   name: string;
   text: string;
@@ -24,6 +24,7 @@ export const MOTION_STYLES: { id: MotionStyle; label: string; tip: string }[] = 
   { id: 'story', label: '🎞 叙事', tip: '中近景为主，每 4~5 镜夹一个全景交代环境，缓推缓移跟随人物' },
   { id: 'emotion', label: '💧 情绪', tip: '特写与浅景深为主，偶尔一个中全景交代处境，适合戏腔、抒情段落' },
   { id: 'stage', label: '🏛 舞台', tip: '全景与环绕为主，交代环境与身段，适合副歌' },
+  { id: 'concert', label: '🎤 演唱会', tip: '全景/大全景为主，摇臂横掠、台口环绕、观众视角推进，把人物、乐队与观众席串在同一画面里' },
 ];
 
 export const MOTION_ENERGY: { v: 0 | 1 | 2; label: string; tip: string }[] = [
@@ -56,6 +57,8 @@ export const STYLE_SIZES: Record<MotionStyle, string[]> = {
   story: ['近景', '近景', '半身中景', '半身中景', '中景', '中景', '中全景', '全景', '大全景'],
   emotion: ['大特写', '大特写', '面部特写', '面部特写', '近景', '近景', '半身中景', '中全景'],
   stage: ['近景', '中景', '中全景', '中全景', '全景', '全景', '大全景'],
+  // 演唱会：远景多于近景——舞台、乐队、观众席要同时在场，脸交给偶尔的近景
+  concert: ['近景', '中景', '中全景', '中全景', '全景', '全景', '全景', '大全景', '大全景'],
 };
 
 /** 机位：视角与高度，本身不产生运动。只用水平方向的平视/侧拍，不用俯仰与贴地机位 */
@@ -66,6 +69,9 @@ export const MOTION_ANGLE: Piece[] = [
   { name: '过肩', text: '过肩机位，前景是虚化的肩线与发丝', sizeBand: [2, 5] },
   // 背后侧只在全景/大全景用：中近景里背侧机位会把脸和嘴转出画面，人物看起来像没在唱
   { name: '背后侧', text: '背后侧方机位，镜头位于人物后方偏侧', tags: ['stage'], sizeBand: [6, 7] },
+  // 演唱会：两个只在大景别出现的机位，前景带人群或乐队轮廓，人和舞台同框
+  { name: '观众席仰角', text: '机位在观众席略低处，略仰向舞台', tags: ['concert'], sizeBand: [4, 7] },
+  { name: '台口侧后', text: '机位在台口侧后方，前景带一点乐队轮廓', tags: ['concert'], sizeBand: [4, 7] },
 ];
 
 /** 运动：镜头本身的动作，lv 决定需要多大幅度（0 稳 / 1 中 / 2 大）。不用上下垂直运动 */
@@ -86,6 +92,12 @@ export const MOTION_MOVE: Piece[] = [
   { name: '快推', text: '镜头快速推近到面部，情绪骤然收紧', lv: 2, tags: ['emotion'], sizeBand: [0, 4] },
   { name: '半圈环绕', text: '镜头围绕人物走半圈，光影从脸的一侧滑到另一侧', lv: 2, tags: ['stage', 'emotion'], sizeBand: [1, 7] },
   { name: '快速横移', text: '镜头横向快速跟拍，背景拉出运动模糊', lv: 2, tags: ['stage', 'emotion'], sizeBand: [3, 7] },
+  // 演唱会专用：摇臂、环绕、追光、观众视角——都是为了让人、乐队、观众出现在同一画面里
+  { name: '摇臂横掠', text: '摇臂从舞台一侧横掠到另一侧，划过乐队再落到人物身上', lv: 1, tags: ['concert'], sizeBand: [4, 7] },
+  { name: '台口环绕', text: '镜头沿台口弧线绕行，人物、乐队与观众席串在同一画面里', lv: 1, tags: ['concert'] },
+  { name: '追光跟随', text: '追光跟着人物走，镜头同步缓慢跟随，人物始终在光柱里', lv: 1, tags: ['concert'], sizeBand: [2, 7] },
+  { name: '观众推进', text: '镜头从观众席高度缓慢向舞台推进，人群的头肩在前景掠过', lv: 1, tags: ['concert'], sizeBand: [4, 7] },
+  { name: '甩镜落拍', text: '镜头快速甩向人物，落定在拍点上', lv: 2, tags: ['concert'], sizeBand: [2, 6] },
 ];
 
 export type Motion = { label: string; text: string; size: string; angle: string; move: string };
@@ -135,7 +147,7 @@ export const motionAllowed = (p: Piece, style: MotionStyle, energy: number) => {
 export function buildMotions(n: number, opt: { style: MotionStyle; energy: 0 | 1 | 2; seed: number }): Motion[] {
   // 三个维度用不同派生种子，否则同一次洗牌会让景别/机位/运动同步轮转，长片节奏会变呆板；
   // 再把风格掺进盐值，避免切换风格后每个节点的第一镜都抽到同一个机位
-  const styleSalt = { mix: 0, story: 7717, emotion: 15413, stage: 23131 }[opt.style];
+  const styleSalt = { mix: 0, story: 7717, emotion: 15413, stage: 23131, concert: 30977 }[opt.style];
   const base = opt.seed + styleSalt;
   const randS = motionRand(base);
   const randA = motionRand(base + 9973);
