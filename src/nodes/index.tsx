@@ -13,8 +13,9 @@ import {
   expandStory, fillStoryTemplate, DEFAULT_STORY_PROMPT, upgradeStoryTemplate,
 } from '../story';
 import {
-  planSceneActions, rerollPair, pairText, DEFAULT_SCENEACT_PROMPT, sceneMotion,
-  SCENE_TEMPLATES, ACTION_TEMPLATES, SCENE_ACTION_COMBOS,
+  planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt,
+  SCENE_TEMPLATES, ACTION_TEMPLATES, SCENE_ACTION_COMBOS, SCENE_CATEGORIES, ACTION_CATEGORIES,
+  scenesOf, actionsOf, countScenes, countActions,
   type SceneActionPair,
 } from '../scenact';
 import { runShotWithRetry } from '../retry';
@@ -1684,7 +1685,7 @@ type BotShot = {
 /** 单人 / 双人 / Pika6 / 故事版 / 场景×动作画布共用的实现。
  *  duo=true 启用双人物图与逐镜选人；pika=true 走 Pika H3 Flex 的 6 步工作流（步数固定，只调分辨率）；
  *  story=true 走故事画布：输入故事概要，拆镜时润色扩写到足够每镜长度，再逐镜生成。
- *  sceneAct=true 走「场景×动作画布」：从 30 个背景场景与 30 个有脸动作里随机配对，
+ *  sceneAct=true 走「场景×动作画布」：从 6 类背景场景与 6 类有脸动作里随机配对（可只在一类里随机），
  *  人物照着参考图的脸在每个模板场景里演一段模板动作，同一批镜头里尽量不重复。
  *  storyChain='pika'|'pi' 把故事画布固定成一条链（两个独立画布，不再需要回滚切换）；
  *  不传 storyChain 的是旧 storystage 节点，仍按 nodeData.workflowId 决定，兼容已保存的画布。 */
@@ -1720,8 +1721,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [tpl, setTpl] = useState((() => {
     const cleaned = stripTextHallucination(stripVerticalMotion(stripOldWardrobe(String(nodeData?.prompt ?? (story ? DEFAULT_STORY_PROMPT : sceneAct ? DEFAULT_SCENEACT_PROMPT : DEFAULT_BOT_PROMPT)))));
     // 老故事画布的「画面纯净无多余元素」会压制背景/配角，载入时升级成正向描述
-    // 两种画布都把演唱指令搬到人物描述后（旧模板排在句尾，模型会让人物全程闭嘴）
-    return storyLike ? upgradeStoryTemplate(cleaned) : upgradeSingClause(cleaned);
+    // 故事 / 场景×动作画布都把演唱指令搬到人物描述后（旧模板排在句尾，模型会让人物全程闭嘴）；
+    // 场景×动作画布的提示词是全英文（02 §0），不能再往里插中文演唱句，直接用英文默认模板。
+    return story ? upgradeStoryTemplate(cleaned) : sceneAct ? cleaned : upgradeSingClause(cleaned);
   })());
   /** 场景预设：默认随机抽一个；拆分镜时写进每镜提示词，随节点持久化。
    *  故事画布例外——场景本来就写在故事概要里，不能再抽独立场景（否则会混入「地铁站」等无关场景文本）。
@@ -1778,6 +1780,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [open, setOpen] = useState<number | null>(null);
   /** 场景×动作画布：模板库是否展开（默认收起，节点不至于一开就占大半屏） */
   const [showLib, setShowLib] = useState(true);
+  /** 场景×动作画布：只在这些类别里随机（空＝全池随机） */
+  const [sceneCat, setSceneCat] = useState<string>(String(nodeData?.sceneCat || ''));
+  const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat || ''));
+  const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
   const [refImage2Name, setRefImage2Name] = useState(nodeData?.refImage2Name || '');
@@ -1831,7 +1837,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       let cleaned = stripTextHallucination(stripVerticalMotion(stripOldWardrobe(oldPrompt)));
       // 故事画布：把旧尾句（「融入画面」=虚化）和写死的「浅景深」一起升级成新模板，
       // 并存回节点，避免下次载入又用旧文案
-      if (storyLike) cleaned = upgradeStoryTemplate(cleaned);
+      if (story) cleaned = upgradeStoryTemplate(cleaned);
       if (cleaned !== oldPrompt) persist({ prompt: cleaned });
     }
     let next = shots;
@@ -1965,7 +1971,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const beats = story ? expandStory(synopsis, n, seed0, motions.map((m) => m.size)) : [];
     // 场景×动作：n 镜排 n 对模板，同 seed 可复现；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct
-      ? planSceneActions(n, (rerollSeed ?? seed0) >>> 0)
+      ? planSceneActions(n, (rerollSeed ?? seed0) >>> 0, pickOpts)
       : [];
 
     const list: BotShot[] = [];
@@ -1982,7 +1988,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         n: i + 1,
         label: `镜${i + 1} · ${m.label}${duo ? ` · 图${person}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
-        prompt: storyLike ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene),
+        prompt: sceneAct ? fillSceneActPrompt(tpl, m, beatText)
+          : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene),
         motion: m.text,
         motionLabel: m.label,
         seed: seed0 + i,
@@ -2044,7 +2051,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     motionLabel: m.label,
     prompt: shot.motion && shot.prompt.includes(shot.motion)
       ? shot.prompt.replace(shot.motion, m.text)
-      : storyLike ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene),
+      : sceneAct ? fillSceneActPrompt(tpl, m, shot.story || '')
+        : story ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene),
   });
 
   /** 重排全部运镜：只换景别/机位/运动，区间与种子不动，已生成的片段仍然有效 */
@@ -2083,15 +2091,19 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     label: s.motionLabel || '', text: s.motion || '', size: '', angle: '', move: '',
   });
 
-  /** 场景×动作版：把一对模板写回某一镜（提示词能定位到旧文字就原地替换，否则按模板重拼） */
-  const applyPair = (shot: BotShot, pair: { sceneId: string; sceneName: string; sceneText: string; actionId: string; actionName: string; actionText: string }): Partial<BotShot> => {
-    const text = pairText(pair);
+  /** 场景×动作版：把一对模板写回某一镜（提示词能定位到旧文字就原地替换，否则按模板重拼）。
+   *  写进 shot.story 的是**英文**整段（Setting / Action），因为提示词必须全英文（02 §0）。 */
+  const applyPair = (shot: BotShot, pair: {
+    sceneId: string; sceneName: string; sceneEn: string;
+    actionId: string; actionName: string; actionEn: string;
+  }): Partial<BotShot> => {
+    const text = pairEnText(pair);
     return {
       story: text,
       sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName,
       prompt: shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
-        : fillStoryTemplate(tpl, motionOf(shot), text, scene),
+        : fillSceneActPrompt(tpl, motionOf(shot), text),
       // 换了场景与动作＝换了一条片段，清掉重跑标记，点 ▶ 直接用新内容重跑
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
@@ -2101,13 +2113,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const rerollPairs = () => {
     if (!shots.length || !sceneAct) return;
     const used: string[] = [];
-    const pairs = planSceneActions(shots.length, (Date.now() ^ seed0) >>> 0);
+    const pairs = planSceneActions(shots.length, (Date.now() ^ seed0) >>> 0, pickOpts);
     const next = shots.map((s, i) => {
       let p = pairs[i];
       // 抽到的组合在本片里已经出现过就再抽一次（最多 6 次），保证这一批不撞旧镜
       let guard = 0;
       while (used.includes(`${p.sceneId}|${p.actionId}`) && guard < 6) {
-        p = planSceneActions(shots.length, (Date.now() + ++guard * 104729) >>> 0)[i];
+        p = planSceneActions(shots.length, (Date.now() + ++guard * 104729) >>> 0, pickOpts)[i];
       }
       used.push(`${p.sceneId}|${p.actionId}`);
       return { ...s, ...applyPair(s, p) };
@@ -2121,7 +2133,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot || !sceneAct) return;
     const usedKeys = shots.filter((_, i) => i !== idx).map((s) => `${s.sceneId}|${s.actionId}`);
-    const pair = rerollPair((Date.now() ^ (idx * 7919) ^ seed0) >>> 0, usedKeys, shot.sceneId || '', shot.actionId || '');
+    const pair = rerollPair((Date.now() ^ (idx * 7919) ^ seed0) >>> 0, usedKeys, shot.sceneId || '', shot.actionId || '', pickOpts);
+    if (!pair) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyPair(s, pair) } : s));
     setShots(next);
     persist({ shots: next });
@@ -2432,7 +2445,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       <Handle type="source" position={Position.Right} id="out" />
 
       <div className="muted tiny-text" style={{ marginBottom: 6 }}>
-        {sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景 × ${ACTION_TEMPLATES.length} 个有脸动作随机配对 → 每镜换个景、换个招 → 人物照参考图的脸演（Pika6 6步）`
+        {sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景（${SCENE_CATEGORIES.length} 类）× ${ACTION_TEMPLATES.length} 个有脸动作（${ACTION_CATEGORIES.length} 类）随机配对，可只在一类里随机 → 人物照参考图的脸演（Pika6 6步）`
           : story ? `写一段故事概要 → 拆镜时自动润色改写到每一镜 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}）`
           : duo ? '两位人物交替出镜：逐镜指定图1/图2，按 MP3 时长拆镜，逐镜跑 '
           : pika ? 'Pika H3 Flex 6 步（lcm + ManualSigmas，步数固定）：按 MP3 时长拆镜，逐镜跑 '
@@ -2637,40 +2650,88 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             模型链固定：<b>{workflowId}</b>（Pika6 6步，产物前缀 <b>{storyPrefix}</b> ）
           </div>
           <div className="bot-stat" style={{ marginTop: 8 }}>
-            <span>场景模板 {SCENE_TEMPLATES.length}</span>
-            <span>动作模板 {ACTION_TEMPLATES.length}</span>
+            <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>
+            <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>
             <span>组合 {SCENE_ACTION_COMBOS}</span>
             {shots.length > 0 && <span className="bot-stat-hi">已排 {shots.length} 镜</span>}
           </div>
+
+          <div className="lib-head mt8">🎲 场景：在哪一类里随机</div>
+          <div className="lib-chips">
+            <button className={`bot-chip${sceneCat ? '' : ' on'}`} disabled={busy}
+              title="全池随机：所有类别一起抽"
+              onClick={() => { setSceneCat(''); persist({ sceneCat: '' }); }}>
+              🌐 全部 {SCENE_TEMPLATES.length}
+            </button>
+            {SCENE_CATEGORIES.map((c) => (
+              <button key={c.id} className={`bot-chip${sceneCat === c.id ? ' on' : ''}`} disabled={busy}
+                title={`${c.tip}（选它＝只在这一类里抽场景）`}
+                onClick={() => { setSceneCat(c.id); persist({ sceneCat: c.id }); }}>
+                {c.emoji} {c.name} {countScenes(c.id)}
+              </button>
+            ))}
+          </div>
+
+          <div className="lib-head mt8">🎲 动作：在哪一类里随机</div>
+          <div className="lib-chips">
+            <button className={`bot-chip${actionCat ? '' : ' on'}`} disabled={busy}
+              title="全池随机：所有类别一起抽"
+              onClick={() => { setActionCat(''); persist({ actionCat: '' }); }}>
+              🌐 全部 {ACTION_TEMPLATES.length}
+            </button>
+            {ACTION_CATEGORIES.map((c) => (
+              <button key={c.id} className={`bot-chip${actionCat === c.id ? ' on' : ''}`} disabled={busy}
+                title={`${c.tip}（选它＝只在这一类里抽动作）`}
+                onClick={() => { setActionCat(c.id); persist({ actionCat: c.id }); }}>
+                {c.emoji} {c.name} {countActions(c.id)}
+              </button>
+            ))}
+          </div>
+
           <div className="muted tiny-text mt4">
-            规则：每镜随机取 <b>一个场景</b> + <b>一个动作</b> 配对，{SCENE_TEMPLATES.length} 镜以内场景与动作各只出现一次，
-            相邻两镜不撞景也不撞招；人物永远是参考图里那张脸，在每个模板场景里演一次模板动作。
-            每镜按场景卡景别下限：普通场景不低于半身中景，地标场景不低于中全景或全景，脸和动作同时在画面里。
-            {shots.length ? ' 想换就点下面「🎲 重新配对」或某镜展开里的 🎲。' : ' 拆镜后逐镜可单独查看/改写作。'}
+            规则：每镜取 <b>一个场景</b> + <b>一个动作</b> 配对；类别只影响「从哪抽」，
+            <b>全部</b>＝全池随机，选某一类＝只在这一类里随机。同一轮内场景与动作各只出现一次，
+            相邻两镜不撞景也不撞招，同一条组合整片不重复。人物永远是参考图里那张脸，在每个模板场景里演一次模板动作。
+            每镜按场景卡景别下限：普通场景不低于半身中景，地标/巨构不低于中全景或全景。
+            {shots.length ? ' 改完类别点「🎲 重新配对」才生效。' : ' 选好类别再点「拆镜并配对场景×动作」。'}
           </div>
           <div className="row gap8 mt8">
             <button className="btn" onClick={() => setShowLib((v) => !v)}
-              title="列出全部模板：点任意一条名字，下面会显示它写进提示词的完整描述">
+              title="按类别列出全部模板：点任意一条名字，提示条会给出中文描述与写进提示词的英文">
               {showLib ? '▾ 收起模板库' : `▸ 展开模板库（${SCENE_TEMPLATES.length} 场景 / ${ACTION_TEMPLATES.length} 动作）`}
             </button>
-            {showLib && <span className="muted tiny-text">点名字看完整提示词</span>}
+            {showLib && <span className="muted tiny-text">点名字看中文描述 + 英文提示词</span>}
           </div>
           {showLib && (
             <>
-              <div className="lib-head mt8">🏞 场景 {SCENE_TEMPLATES.length} 个</div>
-              <div className="lib-list">
-                {SCENE_TEMPLATES.map((s, i) => (
-                  <button key={s.id} className="bot-chip" title={s.text}
-                    onClick={() => setNotice(`场景 ${i + 1}「${s.name}」：${s.text}`)}>{i + 1}. {s.name}</button>
-                ))}
-              </div>
-              <div className="lib-head mt8">💃 动作 {ACTION_TEMPLATES.length} 个（每个都带脸）</div>
-              <div className="lib-list">
-                {ACTION_TEMPLATES.map((a, i) => (
-                  <button key={a.id} className="bot-chip" title={a.text}
-                    onClick={() => setNotice(`动作 ${i + 1}「${a.name}」：${a.text}`)}>{i + 1}. {a.name}</button>
-                ))}
-              </div>
+              <div className="lib-head mt8">🏞 场景 {SCENE_TEMPLATES.length} 个 · 按类别</div>
+              {SCENE_CATEGORIES.map((c) => (
+                <div key={c.id}>
+                  <div className="muted tiny-text mt4">{c.emoji} <b>{c.name}</b>（{countScenes(c.id)}）· {c.tip}</div>
+                  <div className="lib-list">
+                    {scenesOf(c.id).map((s, i) => (
+                      <button key={s.id} className="bot-chip" title={s.text}
+                        onClick={() => setNotice(`场景「${c.name}」${i + 1}. ${s.name}：${s.text}｜${s.en}`)}>
+                        {i + 1}. {s.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <div className="lib-head mt8">💃 动作 {ACTION_TEMPLATES.length} 个（每个都带脸）· 按类别</div>
+              {ACTION_CATEGORIES.map((c) => (
+                <div key={c.id}>
+                  <div className="muted tiny-text mt4">{c.emoji} <b>{c.name}</b>（{countActions(c.id)}）· {c.tip}</div>
+                  <div className="lib-list">
+                    {actionsOf(c.id).map((a, i) => (
+                      <button key={a.id} className="bot-chip" title={a.text}
+                        onClick={() => setNotice(`动作「${c.name}」${i + 1}. ${a.name}：${a.text}｜${a.en}`)}>
+                        {i + 1}. {a.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </>
           )}
         </>
@@ -2685,7 +2746,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         ))}
       </div>}
       <label className="bot-line" title={sceneAct
-        ? '场景×动作占位符：{story} 本镜的「场景 + 动作」整段 / {motion} 整套运镜 / {size} 景别 / {angle} 机位 / {move} 镜头运动'
+        ? '场景×动作占位符：{story} 本镜的「场景 + 动作」整段（英文）/ {motion} 整套运镜（英文）/ {size} 景别 / {angle} 机位 / {move} 镜头运动。这套提示词按规范必须全英文（中文会被 H3 当台词念出来）'
         : story
           ? '故事版占位符：{story} 本镜扩写后的故事段落 / {motion} 整套运镜 / {size} 景别 / {angle} 机位 / {move} 镜头运动'
           : '可用占位符：{motion} 整套运镜 / {scene} 当前场景 / {size} 景别 / {angle} 机位 / {move} 镜头运动。想完全自己写机位就只留 {size} 和 {angle}'}>
@@ -2801,9 +2862,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   )}
                   {storyLike && (
                     <label className="bot-line" title={sceneAct
-                      ? '这一镜的「场景 + 动作」整段；改这里只影响本镜，重排运镜也不会覆盖'
+                      ? '这一镜的「场景 + 动作」整段（英文，按 02 §0 提示词必须全英文）；改这里只影响本镜，重排运镜也不会覆盖'
                       : '这一镜由故事概要润色扩写而来；改这里只影响本镜，重排运镜也不会覆盖'}>
-                      <span className="muted tiny-text">{sceneAct ? '本镜场景×动作（可单独改写）' : '本镜故事（可单独改写）'}</span>
+                      <span className="muted tiny-text">{sceneAct ? '本镜场景×动作（英文，可单独改写）' : '本镜故事（可单独改写）'}</span>
                       <textarea className="bot-shot-prompt" rows={3} value={s.story || ''}
                         onChange={(e) => {
                           const v = e.target.value;
@@ -2905,7 +2966,7 @@ export const StoryStageNode = () => <BotStageNodeInner story />;
 export const StoryPikaStageNode = () => <BotStageNodeInner story storyChain="pika" />;
 /** 故事 pi 画布：pi-H3 2 步 DWD + Sage，产物前缀 storypi */
 export const StoryPiStageNode = () => <BotStageNodeInner story storyChain="pi" />;
-/** 场景×动作画布：克隆故事 Pika 画布（Pika6 6 步），把故事扩写换成「30 景 × 30 动作」随机配对 */
+/** 场景×动作画布：克隆故事 Pika 画布（Pika6 6 步），把故事扩写换成「6 类 × 30 景 / 6 类 × 30 动作」随机配对 */
 export const SceneActStageNode = () => <BotStageNodeInner sceneAct />;
 
 export function StitchNode() {

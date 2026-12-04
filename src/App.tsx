@@ -335,7 +335,7 @@ function Canvas() {
             {presetBusy ? '载入中…' : '📖 故事 Pika 画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('scene-act')} disabled={presetBusy}
-            title="载入场景×动作画布：80 个背景场景 × 80 个有脸动作随机配对，每镜换景换招，人物照参考图的脸演；固定 Pika6 6 步，产物前缀 sceneact">
+            title="载入场景×动作画布：180 个背景场景（6 类，每类 30）× 180 个有脸动作（6 类，每类 30）随机配对，可在单个类别里随机，也可全池随机；人物照参考图的脸演；固定 Pika6 6 步，产物前缀 sceneact">
             {presetBusy ? '载入中…' : '🎬 场景×动作画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('story-pi')} disabled={presetBusy}
