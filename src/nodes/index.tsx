@@ -1720,7 +1720,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [per, setPer] = useState(Number(nodeData?.shotSeconds ?? 8));
   const [useSec, setUseSec] = useState(String(nodeData?.useSeconds ?? ''));
   const [count, setCount] = useState(String(nodeData?.shotCount ?? ''));
-  const [mp, setMp] = useState(Number(nodeData?.megapixels ?? 0.6));
+  const [mp, setMp] = useState(Number(nodeData?.megapixels ?? (stage ? 1.0 : 0.6)));
   const [steps, setSteps] = useState(Number(nodeData?.steps ?? (stage ? 4 : pika || storyChain === 'pika' || sceneAct ? 6 : story ? 2 : 4)));
   const [aspect, setAspect] = useState(String(nodeData?.aspect ?? '9:16 (Portrait Widescreen)'));
   const [seed0, setSeed0] = useState(Number(nodeData?.baseSeed ?? params.seed ?? freshSeed()));
@@ -1791,6 +1791,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 场景×动作画布：只在这些类别里随机（空＝全池随机） */
   const [sceneCat, setSceneCat] = useState<string>(String(nodeData?.sceneCat || ''));
   const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat ?? (stage ? 'dance' : '')));
+  /** 舞台画布：两类元素各自是否入镜（不勾＝全程不出现），都默认勾上 */
+  const [stageActsOn, setStageActsOn] = useState(nodeData?.stageActsOn !== false);
+  const [stagePropsOn, setStagePropsOn] = useState(nodeData?.stagePropsOn !== false);
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
@@ -1986,7 +1989,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
-    const stageBeats = stage ? planStageBeats(n, planSeed, STAGE_ACTION_CAT) : [];
+    const stageBeats = stage ? planStageBeats(n, planSeed, STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
 
     const list: BotShot[] = [];
     let cur = s0;
@@ -2160,20 +2163,37 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     persist({ shots: next });
   };
 
-  /** 舞台画布：换本镜动作（现场道具保留），提示词里就地替换旧的动作段 */
-  const applyStageAct = (shot: BotShot, act: ActionTemplate): Partial<BotShot> => {
-    const prop = STAGE_PROPS.find((p) => p.id === shot.propId) || null;
+  /** 舞台画布：把某一镜改成「指定动作 + 指定道具」（都可以为空），提示词里就地替换旧的段落 */
+  const applyStageBeat = (shot: BotShot, act: ActionTemplate | null, prop: StageProp | null): Partial<BotShot> => {
     const text = stageBeatEn(act, prop);
+    const parts = [`镜${shot.n}`, shot.motionLabel || ''];
+    if (act) parts.push(act.name);
+    if (prop) parts.push(prop.name);
     return {
       story: text,
-      actionId: act.id,
-      actionName: act.name,
-      label: `镜${shot.n} · ${shot.motionLabel || ''} · ${act.name}${prop ? ` · ${prop.name}` : ''}`,
+      actionId: act?.id,
+      actionName: act?.name,
+      propId: prop?.id,
+      propName: prop?.name,
+      label: parts.filter(Boolean).join(' · '),
       prompt: shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
         : fillSceneActPrompt(tpl, motionOf(shot), text),
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
+  };
+
+  /** 换本镜动作（道具保留） */
+  const applyStageAct = (shot: BotShot, act: ActionTemplate): Partial<BotShot> =>
+    applyStageBeat(shot, act, STAGE_PROPS.find((p) => p.id === shot.propId) || null);
+
+  /** 按当前复选框重排整片：勾掉的那类元素直接清空；区间、种子、运镜不动 */
+  const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0) => {
+    if (!stage || !shots.length) return;
+    const plan = planStageBeats(shots.length, seed >>> 0, STAGE_ACTION_CAT, actsOn, propsOn);
+    const next = shots.map((s, i) => ({ ...s, ...applyStageBeat(s, plan[i]?.act || null, plan[i]?.prop || null) }));
+    setShots(next);
+    persist({ shots: next });
   };
 
   /** 重排整批动作：只换「本来就有动作」的那几镜，间隔节奏、种子、运镜、道具都不动，相邻不撞招 */
@@ -2534,7 +2554,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           onChange={(e) => setCount(e.target.value)} /></label>
         <label title="ComfyUI 实际像素 = 比值 × 总像素；竖屏 0.6 约 608×1056">清晰度（MP）<input type="number" min={0.1} max={2} step={0.05} value={mp}
           onChange={(e) => setMp(Number(e.target.value))} /></label>
-        {(pika || sceneAct) ? (
+        {stage ? (
+          <label title="舞台画布锁 pi-H3 4 步 DWD 链：步数写在 pi-Flow Scheduler（4 步）与 4-step DWD 适配器里，画布上不能改，只能调清晰度">
+            采样步数
+            <input value="4 步（固定，4-step DWD）" readOnly /></label>
+        ) : (pika || sceneAct) ? (
           <label title="Pika Flex 的 6 步 sigmas 写死在工作流（ManualSigmas）里，不能改步数，只能调清晰度">采样步数
             <input value="6 步（固定）" readOnly /></label>
         ) : (
@@ -2557,17 +2581,21 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           { label: '⚡ 极速', s: 6, m: 0.45, tip: '6 步 + 0.45MP，最快，远景/快剪够用' },
           { label: '⚖ 均衡', s: 6, m: 0.6, tip: '6 步 + 0.6MP（默认），8 秒镜约 3 分钟' },
           { label: '🎬 高质', s: 6, m: 0.75, tip: '6 步 + 0.75MP，细节更足、更慢' },
+        ] : stage ? [
+          { label: '⚡ 草稿', s: 4, m: 0.6, tip: '4 步 + 0.6MP（≈608×1056），先看节奏和运镜' },
+          { label: '⚖ 标准', s: 4, m: 1.0, tip: '4 步 + 1.0MP（≈768×1376，与 4 步生产档一致），默认' },
+          { label: '🎬 高质', s: 4, m: 1.25, tip: '4 步 + 1.25MP，细节最足、最慢' },
         ] : [
           { label: '⚡ 极速', s: 4, m: 0.45, tip: '4 步 + 0.45MP，最快，远景/快剪够用' },
           { label: '⚖ 均衡', s: 4, m: 0.6, tip: '4 步 + 0.6MP（默认），≈ 8 步的一半耗时' },
           { label: '🎬 高质', s: 8, m: 0.6, tip: '8 步原设定，最慢' },
         ]).map((q) => (
           <button key={q.label} title={q.tip}
-            className={`bot-chip${Math.abs(Number(mp) - q.m) < 0.01 && ((pika || sceneAct) || steps === q.s) ? ' on' : ''}`}
+            className={`bot-chip${Math.abs(Number(mp) - q.m) < 0.01 && ((pika || sceneAct || stage) || steps === q.s) ? ' on' : ''}`}
             onClick={() => {
-              if (!(pika || sceneAct)) setSteps(q.s);
+              if (!(pika || sceneAct || stage)) setSteps(q.s);
               setMp(q.m);
-              persist((pika || sceneAct) ? { megapixels: q.m } : { steps: q.s, megapixels: q.m });
+              persist((pika || sceneAct || stage) ? { megapixels: q.m } : { steps: q.s, megapixels: q.m });
             }}>{q.label}</button>
         ))}
         <span className="muted tiny-text">≈ {Math.floor(perShotSec / 60)}分{perShotSec % 60}秒/镜</span>
@@ -2758,13 +2786,27 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
           {stage ? (
             <>
-              <div className="lib-head mt8">💃 动作：只用舞蹈律动</div>
-              <div className="lib-chips">
-                <button className="bot-chip on" style={{ cursor: 'default' }}
-                  title="舞台画布只保留「舞蹈律动」一类，不再按类别切换">
-                  💃 舞蹈律动 {countActions(STAGE_ACTION_CAT)}
-                </button>
-              </div>
+              <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
+              <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞蹈动作；不勾＝全程只有演唱律动，不排动作">
+                <input type="checkbox" checked={stageActsOn}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setStageActsOn(v);
+                    persist({ stageActsOn: v });
+                    if (shots.length) replanStage(v, stagePropsOn);
+                  }} />
+                💃 舞蹈律动（{countActions(STAGE_ACTION_CAT)} 条）
+              </label>
+              <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一件现场道具（荧光棒、舞台烟雾、冷焰火…）；不勾＝全程干净舞台">
+                <input type="checkbox" checked={stagePropsOn}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setStagePropsOn(v);
+                    persist({ stagePropsOn: v });
+                    if (shots.length) replanStage(stageActsOn, v);
+                  }} />
+                🎪 现场道具（{STAGE_PROPS.length} 件）
+              </label>
             </>
           ) : (
             <>
@@ -2789,12 +2831,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="muted tiny-text mt4">
             {stage ? (
               <>
-                规则：每镜固定 <b>一套演唱会运镜</b>；<b>舞蹈动作</b>和<b>现场道具</b>都<b>隔 2~3 镜才来一次</b>，
-                不是每镜都有——大部分镜只有主唱在唱，偶尔一镜起一个舞步，再隔几镜来一件道具（观众荧光棒、舞台烟雾、冷焰火…），
-                道具第一件落在镜2或镜3，动作与道具的间隔相位错开，四种镜头（只有动作 / 只有道具 / 都有 / 都没有）都会出现。
+                规则：每镜固定 <b>一套演唱会运镜</b>；<b>舞蹈动作</b>和<b>现场道具</b>要在上面的复选框里勾上才会<b>随机入境</b>，
+                而且是<b>隔 2~3 镜才来一次</b>，不是每镜都有——大部分镜只有主唱在唱，偶尔一镜起一个舞步，
+                再隔几镜来一件道具。道具第一件落在镜2或镜3，动作与道具的间隔相位错开，
+                四种镜头（只有动作 / 只有道具 / 都有 / 都没有）都会出现；两个都勾掉就是纯演唱版。
                 动作只用<b>舞蹈律动</b>池，一轮内不重复、相邻两镜不撞招。
                 人物始终是图1那张脸，站在图2的舞台上唱，身后乐队一直在演奏（乐手只做虚化背景，不抢脸）。
-                {shots.length ? ' 不满意就点「🎲 重排动作」，只换有动作的那几镜，节奏不动。' : ' 点「拆镜并排动作+道具」开始。'}
+                {shots.length ? ' 勾选变化会立刻重排已排镜头；只想换动作就点「🎲 重排动作」。' : ' 选好勾选再点「拆镜并排动作+道具」。'}
               </>
             ) : (
               <>
@@ -2899,9 +2942,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <button className="btn" onClick={rerollMotions} disabled={busy}
             title="保留每镜的区间与种子，只重新分配景别/机位/运动；已生成的片段不会失效，可只重跑不喜欢的镜">🎲 重排运镜</button>
         )}
-        {stage && shots.length > 0 && (
+        {stage && stageActsOn && shots.length > 0 && (
           <button className="btn" onClick={rerollStageActs} disabled={busy}
-            title="保留每镜的区间、种子、运镜与道具，只重新分配动作；相邻两镜不撞招">🎲 重排动作</button>
+            title="保留每镜的区间、种子、运镜与道具，只重新分配舞蹈动作；相邻两镜不撞招">🎲 重排动作</button>
         )}
         {sceneAct && shots.length > 0 && (
           <button className="btn" onClick={rerollPairs} disabled={busy}

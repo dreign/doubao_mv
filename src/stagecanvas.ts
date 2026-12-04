@@ -71,18 +71,24 @@ export function planStageProps(n: number, seed: number): (StageProp | null)[] {
 }
 
 /**
- * 舞台整片节拍：动作和道具都「隔 2~3 镜才来一次」。
+ * 舞台整片节拍：动作和道具各自「隔 2~3 镜才来一次」，两者都可以关掉（复选框不选＝这类元素全程不入镜）。
  * 两条间隔用不同盐、不同相位，所以会出现「只有动作」「只有道具」「两样都有」「都很干净」四种镜头，
  * 不会每镜都堆满元素。动作仍走舞蹈律动池，一轮内不重复、相邻两镜不撞招。
  */
-export function planStageBeats(n: number, seed: number, actionCat = 'dance'): { act: ActionTemplate | null; prop: StageProp | null }[] {
+export function planStageBeats(
+  n: number,
+  seed: number,
+  actionCat = 'dance',
+  useActs = true,
+  useProps = true,
+): { act: ActionTemplate | null; prop: StageProp | null }[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const actRand = motionRand(seed + 4409);
   const propRand = motionRand(seed + 9137);
-  const actFlags = spacedFlags(count, actRand, 0);
-  const propFlags = spacedFlags(count, propRand, 1 + Math.floor(propRand() * 2));
-  const actPool = planStageActions(actFlags.filter(Boolean).length, seed, actionCat);
-  const props = planStageProps(count, seed);
+  const actFlags = useActs ? spacedFlags(count, actRand, 0) : Array.from({ length: count }, () => false);
+  const propFlags = useProps ? spacedFlags(count, propRand, 1 + Math.floor(propRand() * 2)) : Array.from({ length: count }, () => false);
+  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat) : [];
+  const props = useProps ? planStageProps(count, seed) : Array.from({ length: count }, () => null);
   let ai = 0;
   return Array.from({ length: count }, (_, i) => ({
     act: actFlags[i] ? (actPool[ai++] || null) : null,
