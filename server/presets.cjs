@@ -379,9 +379,9 @@ const storyPiBot = ({ workspace }) => storyBotCanvas({ workspace, variant: 'pi' 
 /** 舞台画布（由「故事 pi 画布」改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜、舞台动作，
  *  现场道具（观众荧光棒 / 舞台烟雾 / 冷焰火…）隔 2~3 镜才来一件。
  *  去掉故事概要（不再扩写故事），保留运镜与动作；图1＝人物、图2＝背景舞台（edges 顺序决定编号）。
- *  固定 pi-H3 2 步 DWD + Sage，产物前缀 stagecanvas。 */
+ *  固定 pi-H3 4 步 DWD + Sage，产物前缀 stagecanvas。 */
 function stageCanvas({ workspace }) {
-  const workflowId = 'Minimax+H3+bot+piH3-DWD2';
+  const workflowId = 'Minimax+H3+bot+piH3-DWD4';
   const prefix = 'stagecanvas';
   const kind = 'stagecanvasstage';
   const label = '🎤 舞台画布';
@@ -402,7 +402,7 @@ function stageCanvas({ workspace }) {
       shotSeconds: 8,
       shotCount: '',
       megapixels: 0.6,
-      steps: 2,
+      steps: 4,
       aspect: '9:16 (Portrait Widescreen)',
       baseSeed,
       autoStitch: true,
@@ -427,8 +427,8 @@ function stageCanvas({ workspace }) {
 
   return {
     id: 'stage-canvas',
-    name: '🎤 舞台画布 · 演唱会（pi-H3 2步 + 背景参考图）',
-    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞台动作 + 隔 2~3 镜一次的现场道具」；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。固定 pi-H3 2步 DWD + Sage，产物前缀 stagecanvas，约 3 分钟/镜。',
+    name: '🎤 舞台画布 · 演唱会（pi-H3 4步 + 背景参考图）',
+    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞蹈动作 + 现场道具」——动作与道具都隔 2~3 镜才来一次，不是每镜都有；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。固定 pi-H3 4步 DWD + Sage，产物前缀 stagecanvas。',
     workflowId,
     nodes,
     edges,
@@ -439,7 +439,7 @@ function stageCanvas({ workspace }) {
       lyrics: null,
     },
     params: {
-      width: 608, height: 1056, fps: 24, turbo: true, steps: 2,
+      width: 608, height: 1056, fps: 24, turbo: true, steps: 4,
       seed: baseSeed, useLyrics: false, burnSubs: false, duration: 0,
       scene: '',
     },

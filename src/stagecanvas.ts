@@ -16,6 +16,9 @@ import type { ActionTemplate } from './scenact/meta';
 
 export type StageProp = { id: string; name: string; en: string };
 
+/** 舞台画布的动作只有一个类别：舞蹈律动（其余五类只在场景×动作画布用） */
+export const STAGE_ACTION_CAT = 'dance';
+
 /** 舞台道具池：全部写成「看得见、在动」的现场细节，英文直接进提示词 */
 export const STAGE_PROPS: StageProp[] = [
   { id: 'light-sticks', name: '观众荧光棒', en: 'a packed audience behind the front barrier, hundreds of light sticks swaying in time with the beat' },
@@ -40,22 +43,51 @@ export const STAGE_PROPS: StageProp[] = [
   { id: 'flag', name: '应援旗', en: 'a hand-held banner waving above the crowd, its fabric snapping in the draft' },
 ];
 
+/** 哪些镜「有」这类元素：每隔 2~3 镜落一个，其余镜留空（first 是第一次落点的下标） */
+function spacedFlags(n: number, rand: () => number, first: number): boolean[] {
+  const flags = Array.from({ length: n }, () => false);
+  let i = first;
+  while (i < n && i >= 0) {
+    flags[i] = true;
+    i += 2 + Math.floor(rand() * 2);
+  }
+  return flags;
+}
+
 /** 道具间隔：2~3 镜一次，且第一件不会出现在镜1（开场先干净地立住人物） */
 export function planStageProps(n: number, seed: number): (StageProp | null)[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const rand = motionRand(seed + 9137);
+  const flags = spacedFlags(count, rand, 1 + Math.floor(rand() * 2));
   const out: (StageProp | null)[] = Array.from({ length: count }, () => null);
   let deck: StageProp[] = [];
   let di = 0;
-  // 第一件放在第 2 或第 3 镜
-  let next = 1 + Math.floor(rand() * 2);
   for (let i = 0; i < count; i++) {
-    if (i !== next) continue;
+    if (!flags[i]) continue;
     if (!deck.length || di >= deck.length) { deck = shuffle(STAGE_PROPS, rand); di = 0; }
     out[i] = deck[di++];
-    next = i + 2 + Math.floor(rand() * 2); // 隔 2~3 镜再来一件
   }
   return out;
+}
+
+/**
+ * 舞台整片节拍：动作和道具都「隔 2~3 镜才来一次」。
+ * 两条间隔用不同盐、不同相位，所以会出现「只有动作」「只有道具」「两样都有」「都很干净」四种镜头，
+ * 不会每镜都堆满元素。动作仍走舞蹈律动池，一轮内不重复、相邻两镜不撞招。
+ */
+export function planStageBeats(n: number, seed: number, actionCat = 'dance'): { act: ActionTemplate | null; prop: StageProp | null }[] {
+  const count = Math.max(1, Math.floor(n) || 1);
+  const actRand = motionRand(seed + 4409);
+  const propRand = motionRand(seed + 9137);
+  const actFlags = spacedFlags(count, actRand, 0);
+  const propFlags = spacedFlags(count, propRand, 1 + Math.floor(propRand() * 2));
+  const actPool = planStageActions(actFlags.filter(Boolean).length, seed, actionCat);
+  const props = planStageProps(count, seed);
+  let ai = 0;
+  return Array.from({ length: count }, (_, i) => ({
+    act: actFlags[i] ? (actPool[ai++] || null) : null,
+    prop: props[i] || null,
+  }));
 }
 
 /** 排 n 镜的动作：一轮内每个动作用一次，相邻两镜不撞招（与场景×动作画布同一套规则） */
@@ -97,8 +129,8 @@ export function rerollStageAction(
   return use[Math.floor(rand() * use.length) % use.length];
 }
 
-/** 本镜舞台段落（英文）：一个动作 + 可选的现场道具 */
-export function stageBeatEn(act: ActionTemplate | undefined, prop: StageProp | null): string {
+/** 本镜舞台段落（英文）：一个动作 + 可选的现场道具；两样都没有就返回空（提示词里只靠模板的主唱句） */
+export function stageBeatEn(act: ActionTemplate | undefined | null, prop: StageProp | null): string {
   const a = act ? `Action on stage: ${act.en}` : '';
   const p = prop ? ` Live detail: ${prop.en}.` : '';
   return `${a}${p}`.trim();
