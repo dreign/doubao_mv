@@ -20,7 +20,8 @@ import {
 } from '../scenact';
 import { runShotWithRetry } from '../retry';
 import {
-  DEFAULT_STAGE_PROMPT, STAGE_PROPS, STAGE_ACTION_CAT, planStageActions, planStageBeats, rerollStageAction, stageBeatEn,
+  DEFAULT_STAGE_PROMPT, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
+  planStageActions, planStageBeats, rerollStageAction, stageBeatEn,
   type StageProp,
 } from '../stagecanvas';
 
@@ -1720,7 +1721,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [per, setPer] = useState(Number(nodeData?.shotSeconds ?? 8));
   const [useSec, setUseSec] = useState(String(nodeData?.useSeconds ?? ''));
   const [count, setCount] = useState(String(nodeData?.shotCount ?? ''));
-  const [mp, setMp] = useState(Number(nodeData?.megapixels ?? (stage ? 1.0 : 0.6)));
+  const [mp, setMp] = useState(Number(nodeData?.megapixels ?? (stage ? 0.92 : 0.6)));
   const [steps, setSteps] = useState(Number(nodeData?.steps ?? (stage ? 4 : pika || storyChain === 'pika' || sceneAct ? 6 : story ? 2 : 4)));
   const [aspect, setAspect] = useState(String(nodeData?.aspect ?? '9:16 (Portrait Widescreen)'));
   const [seed0, setSeed0] = useState(Number(nodeData?.baseSeed ?? params.seed ?? freshSeed()));
@@ -2506,8 +2507,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   // 固定开销（装载 + VAE 解码 + 封装）随像素线性，采样单步近似按像素^1.4 增长
   const px = Math.max(0.1, Number(mp) || 0.6) / 0.6;
   // Pika Flex 的 fl2va 比 turbo 略快（6 步 0.6MP 实测 178s → 0.79）；pi-H3 2 步有 DWD 解码，实测约 196s → 1.45
-  const perShotSec = Math.round(((8 + 80 * px) + Math.max(1, steps) * 23 * Math.pow(px, 1.4))
-    * ((storyChain === 'pi' || stage) ? 1.45 : (pika || sceneAct) ? 0.79 : 1));
+  const perShotSec = stage
+    ? stageShotSec(mp, workflowId)
+    : Math.round(((8 + 80 * px) + Math.max(1, steps) * 23 * Math.pow(px, 1.4))
+      * (storyChain === 'pi' ? 1.45 : (pika || sceneAct) ? 0.79 : 1));
   const totalSec = shots.length * perShotSec;
   // 单位别搞混：这里算的是秒，显示时换算成小时/分钟
   const estLabel = totalSec >= 3600
@@ -2527,7 +2530,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       <Handle type="source" position={Position.Right} id="out" />
 
       <div className="muted tiny-text" style={{ marginBottom: 6 }}>
-        {stage ? `人物（图1）+ 舞台背景（图2）→ 每镜排演唱会运镜，舞蹈动作与现场道具都隔 2~3 镜来一次 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 4步 DWD + Sage' : 'Pika6 6步'}）`
+        {stage ? `人物（图1）+ 舞台背景（图2）→ 每镜排演唱会运镜，舞蹈动作与现场道具勾选后隔 2~3 镜随机入境 → 逐镜生成（${stageChain(workflowId).short}）`
           : sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景（${SCENE_CATEGORIES.length} 类）× ${ACTION_TEMPLATES.length} 个有脸动作（${ACTION_CATEGORIES.length} 类）随机配对，可只在一类里随机 → 人物照参考图的脸演（Pika6 6步）`
           : story ? `写一段故事概要 → 拆镜时自动润色改写到每一镜 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}）`
           : duo ? '两位人物交替出镜：逐镜指定图1/图2，按 MP3 时长拆镜，逐镜跑 '
@@ -2552,12 +2555,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             onChange={(e) => setPer(Number(e.target.value))} /></label>
         <label title="留空＝按每镜秒数铺满截取时长；手填＝把截取时长均分给这么多镜">镜数（空＝自动）<input value={count} placeholder={`自动 ${total ? Math.floor(total / Math.max(2, per)) : '—'}`}
           onChange={(e) => setCount(e.target.value)} /></label>
-        <label title="ComfyUI 实际像素 = 比值 × 总像素；竖屏 0.6 约 608×1056">清晰度（MP）<input type="number" min={0.1} max={2} step={0.05} value={mp}
+        <label title="ComfyUI 实际像素 = 比值 × 总像素；竖屏 0.92 ≈ 720×1280（720P，默认）、0.6 ≈ 608×1056">清晰度（MP）<input type="number" min={0.1} max={2} step={0.02} value={mp}
           onChange={(e) => setMp(Number(e.target.value))} /></label>
         {stage ? (
-          <label title="舞台画布锁 pi-H3 4 步 DWD 链：步数写在 pi-Flow Scheduler（4 步）与 4-step DWD 适配器里，画布上不能改，只能调清晰度">
+          <label title="步数写在所选链的分采样器里（pi 4步 DWD / 2步 DWD / Pika6 6步 / H3 4步），画布上不能改，只能调清晰度">
             采样步数
-            <input value="4 步（固定，4-step DWD）" readOnly /></label>
+            <input value={`${stageChain(workflowId).steps} 步（固定，${stageChain(workflowId).short}）`} readOnly /></label>
         ) : (pika || sceneAct) ? (
           <label title="Pika Flex 的 6 步 sigmas 写死在工作流（ManualSigmas）里，不能改步数，只能调清晰度">采样步数
             <input value="6 步（固定）" readOnly /></label>
@@ -2582,9 +2585,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           { label: '⚖ 均衡', s: 6, m: 0.6, tip: '6 步 + 0.6MP（默认），8 秒镜约 3 分钟' },
           { label: '🎬 高质', s: 6, m: 0.75, tip: '6 步 + 0.75MP，细节更足、更慢' },
         ] : stage ? [
-          { label: '⚡ 草稿', s: 4, m: 0.6, tip: '4 步 + 0.6MP（≈608×1056），先看节奏和运镜' },
-          { label: '⚖ 标准', s: 4, m: 1.0, tip: '4 步 + 1.0MP（≈768×1376，与 4 步生产档一致），默认' },
-          { label: '🎬 高质', s: 4, m: 1.25, tip: '4 步 + 1.25MP，细节最足、最慢' },
+          { label: '⚡ 0.6MP 草稿', s: 4, m: 0.6, tip: '0.6MP（≈608×1056），先看节奏和运镜，最省时间' },
+          { label: '⚖ 720P（默认）', s: 4, m: 0.92, tip: '0.92MP（≈720×1280），720P 成片档，默认' },
+          { label: '🎬 1080P', s: 4, m: 1.8, tip: '1.8MP（≈1008×1792），更清晰，耗时约 720P 的 2.5 倍' },
         ] : [
           { label: '⚡ 极速', s: 4, m: 0.45, tip: '4 步 + 0.45MP，最快，远景/快剪够用' },
           { label: '⚖ 均衡', s: 4, m: 0.6, tip: '4 步 + 0.6MP（默认），≈ 8 步的一半耗时' },
@@ -2752,9 +2755,34 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       {(sceneAct || stage) && (
         <>
-          <div className="muted tiny-text mt4" title="舞台画布专用一条模型链，与故事画布、场景×动作画布互不覆盖">
-            模型链固定：<b>{workflowId}</b>（{stage ? 'pi-H3 4步 DWD + Sage' : 'Pika6 6步'}，产物前缀 <b>{storyPrefix}</b> ）
+          <div className="muted tiny-text mt4" title="舞台画布与故事画布、场景×动作画布的链互不覆盖">
+            模型链：<b>{workflowId}</b>（{stage ? stageChain(workflowId).short : 'Pika6 6步'}，产物前缀 <b>{storyPrefix}</b> ）
           </div>
+          {stage && (
+            <label className="bot-line" title="四条链都吃「图1 人物 + 图2 舞台 + 音频驱动口型」；只是速度与侧重不同，切换后已排镜头的区间/种子/运镜不变，只影响生成">
+              <b>模型链</b>（可选，按需换）
+              <select value={workflowId}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const ch = stageChain(v);
+                  setSteps(ch.steps);
+                  persist({ workflowId: v, steps: ch.steps });
+                }}>
+                {STAGE_CHAINS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} · 720P ≈ {fmtSec(stageShotSec(mp, c.id))}/镜
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {stage && (
+            <div className="muted tiny-text mt4">
+              {stageChain(workflowId).note}；{mp >= 0.9 && mp <= 0.95 ? '当前 720P（0.92MP ≈ 720×1280）' : `当前 ${mp}MP`}
+              单镜 ≈ <b>{fmtSec(perShotSec)}</b>
+              {shots.length ? ` · 整片 ${shots.length} 镜 ≈ ${fmtSec(shots.length * perShotSec)}` : ''}
+            </div>
+          )}
           <div className="bot-stat" style={{ marginTop: 8 }}>
             {sceneAct && <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>}
             {stage ? <span>动作 舞蹈律动 {countActions(STAGE_ACTION_CAT)}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}

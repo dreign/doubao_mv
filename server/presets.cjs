@@ -401,7 +401,7 @@ function stageCanvas({ workspace }) {
       audioStart: '0:00',
       shotSeconds: 8,
       shotCount: '',
-      megapixels: 1.0,
+      megapixels: 0.92,
       steps: 4,
       aspect: '9:16 (Portrait Widescreen)',
       baseSeed,
@@ -429,8 +429,8 @@ function stageCanvas({ workspace }) {
 
   return {
     id: 'stage-canvas',
-    name: '🎤 舞台画布 · 演唱会（pi-H3 4步 + 背景参考图）',
-    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞蹈动作 + 现场道具」——动作与道具都隔 2~3 镜才来一次，不是每镜都有；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。固定 pi-H3 4步 DWD + Sage，产物前缀 stagecanvas。',
+    name: '🎤 舞台画布 · 演唱会（720P · 模型链可选 + 背景参考图）',
+    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞蹈动作 + 现场道具」——动作与道具都隔 2~3 镜才来一次，各有复选框控制是否随机入境；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。模型链可选：pi-H3 4步（默认）/ pi-H3 2步 / Pika6 6步 / H3 原生 4步；默认 720P（0.92MP ≈ 720×1280），产物前缀 stagecanvas。',
     workflowId,
     nodes,
     edges,
@@ -441,7 +441,7 @@ function stageCanvas({ workspace }) {
       lyrics: null,
     },
     params: {
-      width: 768, height: 1376, fps: 24, turbo: true, steps: 4,
+      width: 720, height: 1280, fps: 24, turbo: true, steps: 4,
       seed: baseSeed, useLyrics: false, burnSubs: false, duration: 0,
       scene: '',
     },

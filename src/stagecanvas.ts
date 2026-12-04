@@ -19,6 +19,71 @@ export type StageProp = { id: string; name: string; en: string };
 /** 舞台画布的动作只有一个类别：舞蹈律动（其余五类只在场景×动作画布用） */
 export const STAGE_ACTION_CAT = 'dance';
 
+/** 舞台画布可选的模型链：四条都支持「图1 人物 + 图2 舞台 + 音频驱动口型」，差别只在步数与耗时 */
+export type StageChain = {
+  id: string;
+  label: string;
+  short: string;
+  steps: number;
+  /** 同分辨率下的相对耗时系数（pi 链 2/4 步共用 4 步 DWD 适配器的开销，比 Pika6 慢） */
+  factor: number;
+  note: string;
+};
+
+export const STAGE_CHAINS: StageChain[] = [
+  {
+    id: 'Minimax+H3+bot+piH3-DWD4',
+    label: 'pi-H3 4步 DWD + Sage（默认，画质最好）',
+    short: 'pi 4步',
+    steps: 4,
+    factor: 1.45,
+    note: '4 步 pi-Flow + 4-step DWD 适配器，慢但细节最稳，适合成片',
+  },
+  {
+    id: 'Minimax+H3+bot+piH3-DWD2',
+    label: 'pi-H3 2步 DWD + Sage（最快，草稿）',
+    short: 'pi 2步',
+    steps: 2,
+    factor: 1.45,
+    note: '2 步 pi-Flow + 2-step DWD 适配器，约 4 步的 3/4 耗时，先看运镜和节奏',
+  },
+  {
+    id: 'Minimax+H3+bot+Pika6',
+    label: 'Pika6 Flex 6步（口型最准）',
+    short: 'Pika6',
+    steps: 6,
+    factor: 0.79,
+    note: 'Pika Flex fl2va + 6 步 ManualSigmas，口型贴合度最好，速度居中',
+  },
+  {
+    id: 'Minimax+H3+bot',
+    label: 'H3 原生 bot 4步（通用）',
+    short: 'H3 4步',
+    steps: 4,
+    factor: 1.0,
+    note: '原生 H3 ReferenceToVideo + beta 4 步调度，最快，风格偏原模型',
+  },
+];
+
+export function stageChain(id: string): StageChain {
+  return STAGE_CHAINS.find((c) => c.id === id) || STAGE_CHAINS[0];
+}
+
+/** 单镜预估秒数（与节点内标定同一套公式，px 以 0.6MP 为基准）：
+ *  720P（0.92MP）8 秒镜 ≈ pi4 7分12、pi2 5分11、Pika6 5分02、H3 4分58 */
+export function stageShotSec(mp: number, chainId: string): number {
+  const c = stageChain(chainId);
+  const px = Math.max(0.1, Number(mp) || 0.92) / 0.6;
+  const base = (8 + 80 * px) + Math.max(1, c.steps) * 23 * Math.pow(px, 1.4);
+  return Math.round(base * c.factor);
+}
+
+/** 秒 → 「3分57秒」 */
+export function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return s >= 60 ? `${Math.floor(s / 60)}分${String(s % 60).padStart(2, '0')}秒` : `${s}秒`;
+}
+
 /** 舞台道具池：全部写成「看得见、在动」的现场细节，英文直接进提示词 */
 export const STAGE_PROPS: StageProp[] = [
   { id: 'light-sticks', name: '观众荧光棒', en: 'a packed audience behind the front barrier, hundreds of light sticks swaying in time with the beat' },
