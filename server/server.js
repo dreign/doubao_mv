@@ -14,6 +14,7 @@ const require_ = createRequire(import.meta.url);
 const wfLib = require_('./workflow_lib.cjs');
 const presets = require_('./presets.cjs');
 const { stitch } = require_('./stitch.cjs');
+const { compositeStage } = require_('./stage_composite.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -178,6 +179,18 @@ async function api(req, res, url) {
   }
 
   // 运行指定工作流（后台执行，立即返回 runId）
+  if (p === '/api/stage/composite' && req.method === 'POST') {
+    const b = await readBody(req);
+    try {
+      const r = await compositeStage({
+        person: b.person, bg: b.bg,
+        width: Number(b.width) || 1280, height: Number(b.height) || 720,
+        outputsDir: OUTPUTS,
+      });
+      return ok(res, r);
+    } catch (e) { return fail(res, e.message); }
+  }
+
   if (p === '/api/workflows/run' && req.method === 'POST') {
     const b = await readBody(req);
     try {
@@ -189,6 +202,7 @@ async function api(req, res, url) {
         prompt: b.prompt || '', seed: Number(b.seed),
         width: Number(b.width) || 0, height: Number(b.height) || 0,
         patch: b.patch || null, outputName: b.outputName || '',
+        image2Twice: !!b.image2Twice, refImageSize: b.refImageSize || null,
       });
       return ok(res, { runId });
     } catch (e) { return fail(res, e.message); }

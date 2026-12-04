@@ -343,7 +343,7 @@ function createRunStore(baseDir) {
 function startRun(opts) {
   const {
     workflows, runStore, outputsDir, workflowId,
-    image, image2, audio, video, prompt, seed, width, height, patch, outputName, ttlSeconds = 3600,
+    image, image2, image2Twice, audio, video, prompt, seed, width, height, patch, outputName, refImageSize, ttlSeconds = 3600,
   } = opts;
 
   const wf = workflows.find((w) => w.id === workflowId);
@@ -382,7 +382,7 @@ function startRun(opts) {
         overrides[node] = { ...(overrides[node] || {}), [input]: value };
       };
       // 参考图：按槽位顺序分配（不再把同一张图填满所有 LoadImage）
-      const pics = [image, image2].filter((p) => typeof p === 'string' && p && fs.existsSync(p));
+      const pics = [image, image2, image2Twice ? image2 : null].filter((p) => typeof p === 'string' && p && fs.existsSync(p));
       const picNames = pics.map(copyToComfyInput);
       detected.slots.image.forEach((s, i) => {
         if (picNames[i]) put(s.node, s.input, picNames[i]);
@@ -392,10 +392,10 @@ function startRun(opts) {
         const spare = detected.slots.image.length - picNames.length;
         if (spare > 0) log(`另外 ${spare} 个 LoadImage 槽位保留工作流默认图`);
       }
-      // 图比槽位多：多出来的那张在 API prompt 生成后接到 ref_images 端口
-      const extraPic = picNames.length > 1 && picNames.length > detected.slots.image.length
-        ? picNames[detected.slots.image.length]
-        : null;
+      // 图比槽位多：多出来的图在 API prompt 生成后接到 ref_images 端口（同一张图可重复注入以加权）
+      const extraPics = picNames.length > detected.slots.image.length
+        ? picNames.slice(detected.slots.image.length)
+        : [];
       if (audio && detected.slots.audio.length && fs.existsSync(audio)) {
         const name = copyToComfyInput(audio);
         detected.slots.audio.forEach((s) => put(s.node, s.input, name));
@@ -434,11 +434,24 @@ function startRun(opts) {
       if (!nodeCount) throw new Error('工作流转换后没有可执行节点');
       log(`已转换 ${nodeCount} 个节点${missing.length ? `，跳过未安装类：${missing.join(',')}` : ''}`);
 
-      // 第二张参考图：工作流只有一个 LoadImage 时临时补一个节点接 ref_images.ref_image_N
-      if (extraPic) {
+      // 参考图保真档位：H3 ref2v 的 ref_image_size 只有 match / max（max 短边 2048，更保真但更慢）
+      if ((refImageSize === 'max' || refImageSize === 'match')) {
+        let hit = 0;
+        for (const node of Object.values(apiPrompt)) {
+          if (node && node.class_type === 'MiniMaxH3ReferenceToVideo' && node.inputs && 'ref_image_size' in node.inputs) {
+            node.inputs.ref_image_size = refImageSize; hit++;
+          }
+        }
+        if (hit) log(`参考图保真 → ref_image_size=${refImageSize}`);
+        else log(`⚠ 该工作流没有 ref_image_size 参数，保真档位未生效`);
+      }
+
+      // 第二/三张参考图：工作流只有一个 LoadImage 时临时补节点接 ref_images.ref_image_N
+      for (const extraPic of extraPics) {
         const r = attachExtraRefImage(apiPrompt, oi, extraPic);
-        if (r.ok) log(`第二张参考图 → #${r.targetId} 的 ${r.slot}（补 LoadImage #${r.nodeId}）`);
-        else log(`⚠ 第二张参考图未用上：${r.reason}`);
+        if (r.ok) log(`额外参考图 → #${r.targetId} 的 ${r.slot}（补 LoadImage #${r.nodeId}）`);
+        else log(`⚠ 额外参考图未用上：${r.reason}`);
+        if (!r.ok) break;
       }
 
       setStage('提交到 ComfyUI', 0.12);

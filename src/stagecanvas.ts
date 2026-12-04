@@ -212,7 +212,9 @@ export function stageBeatEn(act: ActionTemplate | undefined | null, prop: StageP
 export const DEFAULT_STAGE_PROMPT =
   'Reference image 1 is the only lead singer here: keep the same face shape, brows, eyes, nose and lips, '
   + 'the face fully visible and turned toward the camera the whole time, never turning its back. '
-  + 'Reference image 2 is the stage: keep its structure, backdrop, lighting rig and palette exactly, do not change the venue. '
+  + 'Reference image 2 defines the whole venue and is the only environment of this shot: copy its architecture, ceiling, '
+  + 'backdrop and LED wall, truss and lighting rig, stage floor, barrier and the audience exactly as they appear, '
+  + 'place the singer inside that venue at its own scale and perspective, and never reuse the background, room or setting of Reference image 1. '
   + 'The singer performs live into a handheld mic, mouth opening clearly on the lyrics, weight shifting with the beat. '
   + 'Behind the singer the live band is clearly playing on the same stage: the drummer striking the kit with both arms, '
   + 'the guitarist strumming, bass and keys moving with the tempo, their bodies working while their faces stay soft and angled away from the lens so only the singer reads sharp. '
@@ -220,3 +222,17 @@ export const DEFAULT_STAGE_PROMPT =
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
   + 'Photoreal concert film, hard stage key light with a cool back rim, deep clean blacks, no overlay graphics and no extra elements.';
+
+/** 背景合成模式用的提示词：此时图1 已经是「人物站在用户背景舞台」的合成图，
+ *  场地不再靠 ref_image_2（H3 ref2v 不会照抄场景），而是要求模型守住这张合成图里的场地。 */
+export const DEFAULT_STAGE_PROMPT_COMP =
+  'Reference image 1 is this shot: keep the same singer — the same face, hair, outfit, guitar and mic stand — '
+  + 'and keep the venue exactly as it is: the arena architecture, the audience ring with light sticks, '
+  + 'the truss and the row of stage lights behind her, and the glossy stage floor. '
+  + 'Do not replace, redesign or relocate the venue; never turn it into a black studio or an empty backdrop. '
+  + 'She sings live into the mic and plays the guitar, weight and head moving with the beat, '
+  + 'stage haze drifting, the crowd lights twinkling. '
+  + '{story} '
+  + '{motion} '
+  + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
+  + 'Photoreal concert film, same lighting direction and palette as the reference, deep clean blacks, no overlay graphics and no extra elements.';

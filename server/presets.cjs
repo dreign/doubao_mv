@@ -407,6 +407,8 @@ function stageCanvas({ workspace }) {
       baseSeed,
       stageActsOn: true,
       stagePropsOn: true,
+      stageBgBoost: true,
+      stageComposite: true,
       autoStitch: true,
       title: '',
       fade: 0.6,

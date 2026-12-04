@@ -20,7 +20,7 @@ import {
 } from '../scenact';
 import { runShotWithRetry } from '../retry';
 import {
-  DEFAULT_STAGE_PROMPT, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
+  DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn,
   type StageProp,
 } from '../stagecanvas';
@@ -1677,6 +1677,10 @@ type BotShot = {
   refImage2Name?: string;
   /** 本镜绑定的音频：拆镜时从画布 MP3 自动快照，可逐镜手动更换；空＝运行时回退到画布当前 MP3 */
   audio?: string;
+  /** 舞台画布「背景合成」：把人物贴进背景舞台后得到的合成图（本镜缓存，换素材会失效） */
+  stageBase?: string;
+  /** 合成图对应的素材指纹（人物|背景），不一致时重新合成（服务端按文件哈希还有一层缓存） */
+  stageBaseSrc?: string;
   audioName?: string;
   /** 故事版：本镜扩写后的故事段落（展示 + 手改） */
   story?: string;
@@ -1795,6 +1799,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 舞台画布：两类元素各自是否入镜（不勾＝全程不出现），都默认勾上 */
   const [stageActsOn, setStageActsOn] = useState(nodeData?.stageActsOn !== false);
   const [stagePropsOn, setStagePropsOn] = useState(nodeData?.stagePropsOn !== false);
+  // 背景强绑定：图2 重复注入（免费）+ 参考图保真档（更慢），解决「背景图好像没用」
+  const [stageBgBoost, setStageBgBoost] = useState(nodeData?.stageBgBoost !== false);
+  const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
+  // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
+  const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
@@ -2350,16 +2359,53 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const extraImage = duo ? null : ((shot.refImage2 || refImage2) || null);
       const shotAudio = shot.audio || assets.audio!.path;
       if (!mainImage) throw new Error(`镜${shot.n} 没有人物参考图：给上游「👤 人物参考图」传图，或在本镜展开区手动指定`);
+
+      // 背景合成：把人物抠出来贴进背景舞台，再把合成图当主参考图。
+      // H3 ref2v 只把 ref_images 当「参考对象」，没有场景权重，单传图2 它会自己编一个舞台（实测）。
+      // 结果按「人物|背景」记在镜上，同素材重跑不重复合成（服务端还有一层文件哈希缓存）。
+      let submitImage = mainImage;
+      let submitImage2 = extraImage;
+      let submitPrompt = shot.prompt;
+      if (stage && stageComposite && bgRef) {
+        const srcKey = `${mainImage}|${bgRef}`;
+        let base = shot.stageBase && shot.stageBaseSrc === srcKey ? shot.stageBase : '';
+        if (!base) {
+          try {
+            const c = await api.stageComposite({
+              person: mainImage, bg: bgRef, width: params.width, height: params.height,
+            });
+            base = c.path;
+          } catch (e: any) {
+            base = '';
+            setNotice(`镜${shot.n} 背景合成没成功（${e?.message || '未知原因'}），这一镜退回普通参考图模式`);
+          }
+          if (base) {
+            list = list.map((s, i) => (i === idx ? { ...s, stageBase: base, stageBaseSrc: srcKey } : s));
+            setShots(list);
+            persist({ shots: list });
+          }
+        }
+        if (base) {
+          submitImage = base;
+          submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
+          submitPrompt = DEFAULT_STAGE_PROMPT_COMP
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || '');
+        }
+      }
+
       const { runId } = await api.runWorkflow({
         workflowId,
-        image: mainImage,
-        image2: extraImage,
+        image: submitImage,
+        image2: submitImage2,
         audio: shotAudio,
-        prompt: shot.prompt,
+        prompt: submitPrompt,
         seed,
         width: params.width,
         height: params.height,
         patch: patchFor({ ...shot, seed }),
+        image2Twice: stage && stageBgBoost && !!extraImage,
+        refImageSize: stage && stageRefMax ? 'max' : undefined,
         outputName: `${(story || sceneAct || stage) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
       });
       // runId 立刻落盘：刷新/关页后还能靠它接回这一镜
@@ -2835,6 +2881,21 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🎪 现场道具（{STAGE_PROPS.length} 件）
               </label>
+              <label className="bot-check" title="勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时">
+                <input type="checkbox" checked={stageBgBoost}
+                  onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
+                🏟 背景强绑定（图2 双注入）
+              </label>
+              <label className="bot-check" title="勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台">
+                <input type="checkbox" checked={stageComposite}
+                  onChange={(e) => { setStageComposite(e.target.checked); persist({ stageComposite: e.target.checked }); }} />
+                🎬 背景合成（人物贴进背景舞台再生成）
+              </label>
+              <label className="bot-check" title="勾上＝参考图按短边 2048 处理（ref_image_size=max），人物脸和背景更保真，但每镜明显更慢；不勾＝默认 match">
+                <input type="checkbox" checked={stageRefMax}
+                  onChange={(e) => { setStageRefMax(e.target.checked); persist({ stageRefMax: e.target.checked }); }} />
+                🔍 参考图高保真（慢）
+              </label>
             </>
           ) : (
             <>
@@ -3088,6 +3149,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   {stage && !!s.refImage2 && (
                     <div className="bot-shot-meta">
                       <span title={s.refImage2}>🎨 {s.refImage2Name || '已绑定背景舞台图'}</span>
+                    </div>
+                  )}
+                  {stage && !!s.stageBase && (
+                    <div className="bot-shot-meta">
+                      <span title={s.stageBase}>🖼 已合成进背景（这一镜用的是合成图）</span>
                     </div>
                   )}
                   {storyLike && (

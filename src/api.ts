@@ -77,7 +77,17 @@ export const api = {
     video?: string | null;
     prompt?: string; seed?: number; width?: number; height?: number;
     patch?: Record<string, Record<string, unknown>> | null; outputName?: string;
+    /** 把 image2 再注入一次（ref_image_2），提高背景/舞台参考权重 */
+    image2Twice?: boolean;
+    /** H3 ref2v 参考图保真档位：match（默认，快）/ max（短边 2048，更保真但更慢） */
+    refImageSize?: 'match' | 'max';
   }) => request<{ runId: string }>('/api/workflows/run', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** 舞台画布：把人物合成进背景图，返回合成图路径（同一套素材服务端有缓存） */
+  stageComposite: (payload: { person: string; bg: string; width: number; height: number }) =>
+    request<{ path: string; url: string; cached: boolean }>('/api/stage/composite', {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
 
   workflowRun: (id: string) => request<WorkflowRun>(`/api/workflows/run/${encodeURIComponent(id)}`),
 
