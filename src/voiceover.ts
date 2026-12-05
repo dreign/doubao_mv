@@ -11,6 +11,7 @@
 import type { Motion } from './motion';
 import { SCENE_TEMPLATES, scenesOf } from './scenact';
 import type { SceneTemplate } from './scenact';
+import { WANGYUE_SCENES } from './wangyue';
 
 export type VoKind = 'half' | 'full' | 'product';
 
@@ -69,6 +70,13 @@ const HALF_SIZE = 'Medium close-up, framed from mid-chest up, shoulders filling 
 const FULL_SIZE = 'Full-body wide shot, whole body and feet inside the frame, some headroom and side space';
 const PROD_SIZE = 'Macro close-up of the product, filling the frame, shallow depth of field';
 
+/** 「产品入画」：半身/全身镜里也要带上产品（Reference image 2），而不是只在产品特写镜出现。
+ *  刻意给出两个落位（手握 / 摆在身前台面），模型挑更像当前景别的一个；
+ *  并强调「一个、真实比例、不重复、不悬空」——不写这几句它会贴两张标签或把产品做成道具板。 */
+export const VOICE_PRODUCT_BEAT = 'Product placement: the product shown in Reference image 2 is physically present in this shot with the host — '
+  + 'either held in one hand at chest height with the label turned toward the lens, or standing on the surface right in front of the host at correct real-world scale. '
+  + 'Exactly one unit of it, sharp and readable, resting on something or gripped by fingers, never floating, never duplicated, never used as a graphic overlay.';
+
 const ANGLES = [
   'eye level, straight-on to the face',
   'eye level, turned three-quarters toward the camera',
@@ -116,10 +124,46 @@ export interface VoScene {
  * 池子用完才回环（重新洗牌，并且保证新一轮第一镜不与上一镜重复）。
  * 传 cat 就只在这一类里抽（界面上的子类），不传＝全池 180 条。
  */
+/** 望月仙境＝舞台画布那套三条场景线，作为口播背景的第 7 个选项（不走 180 条场景池） */
+export const VOICE_SCENE_WANGYUE = 'wangyue';
+export const WANGYUE_LINE_COUNT = WANGYUE_SCENES.length;
+
+/** 望月仙境的场景句：一条线锚句 + 8 层子元素各抽一个（不含「水墨画」画风句，
+ *  口播成品是写实人物，画风锚句会把人带成插画）。 */
+function wangyueSceneAt(seed: number, avoid?: string) {
+  let scene = WANGYUE_SCENES[Math.abs(Math.floor(seed)) % WANGYUE_SCENES.length];
+  if (avoid && scene.id === avoid) {
+    const others = WANGYUE_SCENES.filter((s) => s.id !== avoid);
+    if (others.length) {
+      const rand = mulberry32((seed ^ 0x27d4eb2f) >>> 0);
+      scene = others[Math.floor(rand() * others.length) % others.length];
+    }
+  }
+  const rand = mulberry32((seed ^ 0x85ebca6b) >>> 0);
+  const parts = scene.layers.map((l) => l.opts[Math.floor(rand() * l.opts.length) % l.opts.length]);
+  const en = `${scene.anchor}. ${parts.join(', ')}. `
+    + 'Surreal Chinese mythological production design, colossal man-made and natural structures, '
+    + 'cinematic volumetric light through mist, epic scale, no modern objects, no crowd.';
+  return { scene, en };
+}
+
+function planWangyueScenes(n: number, seed: number): VoScene[] {
+  const out: VoScene[] = [];
+  let prev = '';
+  for (let i = 0; i < n; i += 1) {
+    const { scene, en } = wangyueSceneAt((seed + i * 7919) >>> 0, prev || undefined);
+    prev = scene.id;
+    out.push({ id: `wy_${scene.id}_${i}`, name: `望月仙境 · ${scene.cn}`, text: scene.cn, en, cat: VOICE_SCENE_WANGYUE });
+  }
+  return out;
+}
+
 export function planVoiceScenes(n: number, seed: number, cat?: string): VoScene[] {
   const count = Math.max(0, Math.floor(n) || 0);
+  if (!count) return [];
+  if (cat === VOICE_SCENE_WANGYUE) return planWangyueScenes(count, seed);
   const pool: SceneTemplate[] = cat ? scenesOf(cat) : SCENE_TEMPLATES;
-  if (!count || !pool.length) return [];
+  if (!pool.length) return [];
   const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const out: VoScene[] = [];
   let prev = '';

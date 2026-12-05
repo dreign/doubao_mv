@@ -32,7 +32,8 @@ import {
 } from '../tts';
 import {
   planVoiceShots, voiceMotionFor, DEFAULT_VOICE_PROMPT, DEFAULT_VOICE_PROMPT_PRODUCT, DEFAULT_VOICE_PROMPT_SCENE,
-  planVoiceScenes, voSceneEn, VO_KIND_CN, type VoKind, type VoKindMode, type VoScene,
+  planVoiceScenes, voSceneEn, VOICE_PRODUCT_BEAT, VOICE_SCENE_WANGYUE, WANGYUE_LINE_COUNT,
+  VO_KIND_CN, type VoKind, type VoKindMode, type VoScene,
 } from '../voiceover';
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
@@ -2022,6 +2023,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [voKindMode, setVoKindMode] = useState<VoKindMode>(
     (['auto', 'half', 'full', 'product'] as string[]).includes(String(nodeData?.voKindMode))
       ? (String(nodeData?.voKindMode) as VoKindMode) : 'auto');
+  /** 产品入画：勾上＝半身/全身镜也把图2 的产品带进画面（手拿或摆在身前），默认开；
+   *  产品特写镜本来就只吃图2，不受这个开关影响 */
+  const [voProdIn, setVoProdIn] = useState(nodeData?.voProdIn !== false);
   /** 抠像结果缓存：同一个人 + 同画幅只抠一次（服务端还按文件哈希缓存了一层） */
   const [voCutout, setVoCutout] = useState(String(nodeData?.voCutout || ''));
   const [voCutoutSrc, setVoCutoutSrc] = useState(String(nodeData?.voCutoutSrc || ''));
@@ -2249,8 +2253,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 口播画布：场景句写进 {story} 的最前面（英文，H3 会把中文当台词念）。
       // 产品特写镜不吃场景：它只认图2 的产品 + 干净台面，塞场景会把标签糊掉、也没必要（实测提示词会打架）
       const scenePart = voice && vo?.kind !== 'product' ? voSceneEn(voScene) : '';
+      // 产品入画：半身/全身镜也把产品写进画面（手里拿着或摆在身前），产品特写镜本来就只吃图2，不重复写
+      const prodPart = voice && voProdIn && !!prodRef && vo?.kind !== 'product' ? VOICE_PRODUCT_BEAT : '';
       const beatText = voice
-        ? `${scenePart}${scenePart ? ' ' : ''}${vo?.en || ''}`
+        ? [scenePart, vo?.en || '', prodPart].filter(Boolean).join(' ')
         : story ? (beats[i]?.text || '') : stage ? stageBeatEn(act, prop) : pair ? pair.text : '';
       // 产品特写用产品模板；勾了随机换背景时把默认「同一间房」模板换成「灰底替换成场景」模板（手改过的模板不动）
       const tplUse = voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
@@ -2296,7 +2302,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       shots: list, result: null, audioStart: start, shotSeconds: perSec, shotCount: count, useSeconds: useSec,
       megapixels: mp, steps, aspect, baseSeed: planSeed, prompt: tpl, autoStitch, title, fade, outputName,
       motionStyle, motionEnergy, scene, synopsis, retry,
-      ...(voice ? { voBgOn, voBgCat, voKindMode } : {}),
+      ...(voice ? { voBgOn, voBgCat, voKindMode, voProdIn } : {}),
     });
     // 拆分后节点会突然变高，重新取景一次，否则底部按钮会被视口裁掉
     window.setTimeout(() => fitView({ padding: 0.1, duration: 450 }), 260);
@@ -2762,8 +2768,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 口播画布「随机换背景」：主参考图换成「只留人、灰底」的抠像图，原图背景彻底不进模型
       if (voice && voBgOn && mainImage) mainImage = await ensureCutout(mainImage);
       const extraImage = duo ? null
-        : voice ? (shot.voKind === 'product' ? ((shot.refImage2 || prodRef) || null) : null)
-        : ((shot.refImage2 || refImage2) || null);
+        : voice
+          ? (() => {
+            const prod = shot.refImage2 || prodRef || null;
+            if (!prod) return null;
+            // 产品特写镜只吃产品；其它镜只在勾了「产品入画」时才把图2 一起喂进去
+            return shot.voKind === 'product' || voProdIn ? prod : null;
+          })()
+          : ((shot.refImage2 || refImage2) || null);
       const shotAudio = shot.audio || assets.audio!.path;
       if (!mainImage) throw new Error(`镜${shot.n} 没有人物参考图：给上游「👤 人物参考图」传图，或在本镜展开区手动指定`);
 
@@ -2801,8 +2813,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         }
       }
 
-      // 望月仙境：场地不吃任何参考图，按「时间因子 + 镜号」现拼三条场景线之一（每层子元素各抽一条），
-      // 并避开上一镜用过的体系，让整片在 人间古境 / 天宫仙阙 / 星河神坛 之间轮换而不是一路同景。
+      // 产品入画兜底：老画布（拆镜早于这个开关）或重抽后 story 里没带产品句时，这里补一句。
+      // 插在 "One continuous take" 前面而不是结尾，免得「单镜不切」的约束被产品描述冲散。
+      if (voice && voProdIn && shot.voKind !== 'product' && submitImage2 && !/Product placement:/i.test(submitPrompt)) {
+        submitPrompt = /One continuous take/i.test(submitPrompt)
+          ? submitPrompt.replace(/One continuous take/i, `${VOICE_PRODUCT_BEAT} One continuous take`)
+          : `${submitPrompt} ${VOICE_PRODUCT_BEAT}`;
+      }
       if (stage && stageBgMode === 'wangyue') {
         const prevId = shot.wkSceneId || (idx > 0 ? list[idx - 1]?.wkSceneId : undefined);
         const wk = buildWangyueSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
@@ -3106,10 +3123,23 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               onChange={(e) => { const on = e.target.checked; setVoBgOn(on); persist({ voBgOn: on }); }} />
             🎬 随机换背景
           </label>
+          <label className="bot-chip" title="勾上＝半身/全身镜里也要有产品：把图2 一起喂进模型，让主播手里拿着、或摆在身前的台面上；不勾就只有产品特写镜出现产品"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
+              background: voProdIn ? 'rgba(56,189,248,.18)' : undefined, borderColor: voProdIn ? '#38bdf8' : undefined,
+              opacity: prodRef ? 1 : 0.55 }}>
+            <input type="checkbox" checked={voProdIn} disabled={!prodRef}
+              onChange={(e) => { const on = e.target.checked; setVoProdIn(on); persist({ voProdIn: on }); }} />
+            📦 产品入画{prodRef ? '' : '（无产品图）'}
+          </label>
           {voBgOn && (
             <>
               <button className={`bot-chip${!voBgCat ? ' on' : ''}`} title="180 条场景全池随机"
                 onClick={() => { setVoBgCat(''); persist({ voBgCat: '' }); }}>🌐 全部 {countScenes()}</button>
+              <button className={`bot-chip${voBgCat === VOICE_SCENE_WANGYUE ? ' on' : ''}`}
+                title="望月仙境（来自舞台画布）：人间古境 / 天宫仙阙 / 星河神坛 三条线，每线 8 层子元素按时间种子逐镜随机，相邻不撞；不吃参考图，靠提示词重建"
+                onClick={() => { setVoBgCat(VOICE_SCENE_WANGYUE); persist({ voBgCat: VOICE_SCENE_WANGYUE }); }}>
+                🌙 望月仙境 {WANGYUE_LINE_COUNT} 线
+              </button>
               {SCENE_CATEGORIES.map((c) => (
                 <button key={c.id} title={c.tip} className={`bot-chip${voBgCat === c.id ? ' on' : ''}`}
                   onClick={() => { setVoBgCat(c.id); persist({ voBgCat: c.id }); }}>
@@ -3125,7 +3155,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="muted tiny-text mt4">
             人物会先抠像、贴纯灰底再生成：原图的房间与桌面不会带进来，场景按提示词重建（每镜一个，相邻不撞）。
             {voCutout ? ' 抠像已就绪，换人物图会自动重抠。' : ' 第一次点生成会先抠一次像（几十秒）。'}
-            {' '}产品特写镜仍只看图2 的产品，不吃场景。
+            {' '}产品特写镜不看场景，只吃图2。
+            {' '}勾了「📦 产品入画」的半身/全身镜也带产品：人拿着或摆在身前，代价是标签多半读不清，认牌子仍靠产品特写镜。
+            {' '}选「🌙 望月仙境」＝改用舞台画布那三条线（人间古境 / 天宫仙阙 / 星河神坛），逐镜随机组合。
           </div>
         )}
         </>
@@ -3215,7 +3247,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="muted tiny-text mt4">
             {ref1 ? '人物参考图就绪' : `把「👤 人物参考图」节点连到本节点（已连 ${refLinked} 个）`}
             {voice && (prodRef
-              ? ' · 产品参考图就绪（只喂产品特写镜）'
+              ? (voProdIn ? ' · 产品参考图就绪（产品特写镜＋产品入画镜）' : ' · 产品参考图就绪（只喂产品特写镜）')
               : ' · 产品特写镜没有产品图可用 → 会降级成半身/全身，想拍产品就把「📦 产品参考图」节点接进来')}
             {stage && (stageBgMode === 'wangyue'
               ? ' · 背景＝望月仙境（逐镜随机，不吃图2）'
