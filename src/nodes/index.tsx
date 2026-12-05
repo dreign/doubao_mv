@@ -15,6 +15,7 @@ import {
 } from '../story';
 import {
   planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt, freshSeed,
+  fitMotionConstraints,
   SCENE_TEMPLATES, ACTION_TEMPLATES, SCENE_ACTION_COMBOS, SCENE_CATEGORIES, ACTION_CATEGORIES,
   scenesOf, actionsOf, countScenes, countActions,
   type SceneActionPair, type ActionTemplate,
@@ -2339,13 +2340,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const tplUse = voice && shot.voKind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT : tpl;
     const rebuilt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, shot.story || '')
       : story ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene);
+    // 跳切/荷兰倾斜会改写模板里「单镜不切」「不要倾斜」那几句；
+    // 换运镜时如果这个要求变了，原地替换会把旧的那套约束留在提示词里，只能按模板重拼
+    const cutOf = (txt: string) => /跳切|jump cut/i.test(txt);
+    const dutchOf = (txt: string) => /荷兰倾斜|荷兰式|dutch tilt/i.test(txt);
+    const swapped = cutOf(shot.motion || '') !== cutOf(m.text) || dutchOf(shot.motion || '') !== dutchOf(m.text);
     return {
       label: voice ? `镜${shot.n} · ${VO_KIND_CN[shot.voKind || 'half']}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`
         : `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
       motion: m.text,
       motionLabel: m.label,
       // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
-      prompt: shot.motion && shot.prompt.includes(shot.motion)
+      prompt: (!swapped && shot.motion && shot.prompt.includes(shot.motion))
         ? applyStyle(shot.prompt.replace(shot.motion, m.text), shot.videoStyleId || '')
         : applyStyle(rebuilt, shot.videoStyleId || ''),
     };
@@ -2807,9 +2813,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         if (base) {
           submitImage = base;
           submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
-          submitPrompt = applyStyle(DEFAULT_STAGE_PROMPT_COMP
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_COMP
             .replace(/\{story\}/g, shot.story || '')
-            .replace(/\{motion\}/g, shot.motion || ''), shot.videoStyleId || '');
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
         }
       }
 
@@ -2824,10 +2830,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         const prevId = shot.wkSceneId || (idx > 0 ? list[idx - 1]?.wkSceneId : undefined);
         const wk = buildWangyueSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
         submitImage2 = null;
-        submitPrompt = applyStyle(DEFAULT_STAGE_PROMPT_WANGYUE
+        submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_WANGYUE
           .replace(/\{scene\}/g, wk.text)
           .replace(/\{story\}/g, shot.story || '')
-          .replace(/\{motion\}/g, shot.motion || ''), shot.videoStyleId || '');
+          .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
         list = list.map((s, i) => (i === idx
           ? { ...s, wkSceneId: wk.scene.id, wkSceneName: wk.scene.cn, wkSceneText: wk.text }
           : s));
@@ -3487,7 +3493,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="muted tiny-text mt4">
             {stage ? (
               <>
-                规则：每镜固定 <b>一套演唱会运镜</b>；<b>舞蹈动作</b>和<b>现场道具</b>要在上面的复选框里勾上才会<b>随机入境</b>，
+                规则：每镜固定 <b>一套演唱会运镜</b>（含<b>跳切</b>与<b>荷兰倾斜</b>两条：跳切＝同一场内硬跳一次、松景直接跳到紧景；
+                荷兰倾斜＝画面整体斜着端，两句都会自动改写模板里「单镜不切」「不要倾斜」的约束）；<b>舞蹈动作</b>和<b>现场道具</b>要在上面的复选框里勾上才会<b>随机入境</b>，
                 而且是<b>隔 2~3 镜才来一次</b>，不是每镜都有——大部分镜只有主唱在唱，偶尔一镜起一个舞步，
                 再隔几镜来一件道具。道具第一件落在镜2或镜3，动作与道具的间隔相位错开，
                 四种镜头（只有动作 / 只有道具 / 都有 / 都没有）都会出现；两个都勾掉就是纯演唱版。

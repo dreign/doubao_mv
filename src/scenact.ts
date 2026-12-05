@@ -268,6 +268,10 @@ const MOVE_EN: Record<string, string> = {
   追光跟随: 'The follow spot travels with the subject while the camera tracks it at slow speed, keeping the face inside the beam.',
   观众推进: 'The camera pushes slowly toward the stage from audience height while heads and shoulders in the crowd slip past the foreground.',
   甩镜落拍: 'The camera whips toward the subject and lands dead on the beat.',
+  跳切: 'This single take contains one hard jump cut: the framing snaps from a looser view to a tighter view on the same axis, '
+    + 'the subject posture and mouth movement continuous across the cut, no soft transition, no flash frame, no wipe.',
+  荷兰倾斜: 'The frame is held in a strong Dutch tilt throughout the shot, the horizon slanting across the image at a clear angle, '
+    + 'the subject still upright and centred toward the lens, the tilt rock steady from first frame to last.',
 };
 
 /** 把中文运镜对象翻成英文（按景别/机位/运动的原文反查 name）。
@@ -295,6 +299,32 @@ export const DEFAULT_SCENEACT_PROMPT =
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
   + 'Photoreal cinematic, soft key light, clean frame with no overlay graphics and no extra elements.';
 
+/** 跳切/荷兰倾斜与模板里写死的约束（「单镜不切」「不要倾斜」）是矛盾的，
+ *  拼提示词时统一改写，避免同一段里既要求切又不许切。
+ *  split、重抽运镜、runOnce 三处都会经过这里。 */
+export function fitMotionConstraints(tpl: string, m?: Motion | string): string {
+  const raw = typeof m === 'string' ? m : `${m?.move || ''} ${m?.text || ''}`;
+  const isJump = raw.includes('跳切') || /jump cut/i.test(raw);
+  const isDutch = raw.includes('荷兰倾斜') || raw.includes('荷兰式') || /dutch tilt/i.test(raw);
+  let t = tpl;
+  if (isJump) {
+    t = t.replace(
+      /One continuous take, a single shot with no cut, the whole action staying inside this frame\./gi,
+      'Everything else stays inside this frame in one continuous take.',
+    );
+    t = t.replace(/One continuous take, a single shot with no cut, the whole action staying inside this frame/gi,
+      'One continuous take with exactly one hard jump cut inside it, the performance unbroken across the cut');
+    t = t.replace(/a single shot with no cut/gi, 'a single take with one hard jump cut inside it');
+    t = t.replace(/One continuous take, no cut/gi, 'One continuous take with exactly one hard jump cut');
+    t = t.replace(/镜内一个连续长镜头不切换/g, '镜内做一次硬跳切后保持同轴取景');
+  }
+  if (isDutch) {
+    t = t.replace(/no whip pans, no dutch angle\./gi, 'no whip pans, the frame holds the tilt described above.');
+    t = t.replace(/no dutch angle/gi, 'the frame tilts as described');
+  }
+  return t;
+}
+
 /** 回填场景×动作模板：{story} 本镜英文场景+动作、{motion}/{size}/{angle}/{move} 运镜。 */
 export function fillSceneActPrompt(tpl: string, m: Motion, story: string): string {
   const mEn = toEnglishMotion(m);
@@ -302,14 +332,14 @@ export function fillSceneActPrompt(tpl: string, m: Motion, story: string): strin
   if (t.includes('{story}')) t = t.replace(/\{story\}/g, story);
   else if (story) t = `${story} ${t}`;
   if (!/\{(motion|size|angle|move)\}/.test(t)) t = `${t} ${mEn.text}`;
-  return t
+  return fitMotionConstraints(t
     .replace(/\{motion\}/g, mEn.text)
     .replace(/\{size\}/g, mEn.size)
     .replace(/\{angle\}/g, mEn.angle)
     .replace(/\{move\}/g, mEn.move)
     .replace(/\{scene\}/g, '')
     .replace(/\s{2,}/g, ' ')
-    .trim();
+    .trim(), m);
 }
 
 /** 组合总数（界面提示用） */
