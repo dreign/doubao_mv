@@ -36,7 +36,7 @@ export const STAGE_CHAINS: StageChain[] = [
     label: 'Pika6 Flex 6步（默认，口型最准）',
     short: 'Pika6',
     steps: 6,
-    factor: 0.79,
+    factor: 1.0,
     note: 'Pika Flex + 6 步 ManualSigmas，写实与口型最稳，6 步是这个 LoRA 的训练调度，不要再加步数',
   },
   {
@@ -44,7 +44,7 @@ export const STAGE_CHAINS: StageChain[] = [
     label: 'pi-H3 4步 DWD + Sage（画质优先）',
     short: 'pi 4步',
     steps: 4,
-    factor: 1.45,
+    factor: 0.56,
     note: '4 步 pi-Flow + 4-step DWD 适配器，慢但细节最稳，适合成片',
   },
   {
@@ -52,7 +52,7 @@ export const STAGE_CHAINS: StageChain[] = [
     label: 'pi-H3 2步 DWD + Sage（最快，草稿）',
     short: 'pi 2步',
     steps: 2,
-    factor: 1.45,
+    factor: 0.42,
     note: '2 步 pi-Flow + 2-step DWD 适配器，约 4 步的 3/4 耗时，先看运镜和节奏',
   },
   {
@@ -60,7 +60,7 @@ export const STAGE_CHAINS: StageChain[] = [
     label: 'H3 原生 bot 4步（通用）',
     short: 'H3 4步',
     steps: 4,
-    factor: 1.0,
+    factor: 0.5,
     note: '原生 H3 ReferenceToVideo + beta 4 步调度，最快，风格偏原模型',
   },
 ];
@@ -73,9 +73,11 @@ export function stageChain(id: string): StageChain {
  *  720P（0.92MP）8 秒镜 ≈ pi4 7分12、pi2 5分11、Pika6 5分02、H3 4分58 */
 export function stageShotSec(mp: number, chainId: string): number {
   const c = stageChain(chainId);
-  const px = Math.max(0.1, Number(mp) || 0.92) / 0.6;
-  const base = (8 + 80 * px) + Math.max(1, c.steps) * 23 * Math.pow(px, 1.4);
-  return Math.round(base * c.factor);
+  const px = Math.max(0.3, Number(mp) || 0.92) / 0.92;
+  // 实测基准（本机，1280×720＝0.92MP，单镜约 10 秒）：
+  //   Pika6 6 步 513s / pi-H3 4 步 DWD 285s，其余按同比例折算；
+  //   像素越多越慢，按 1.2 次方放大。
+  return Math.round(513 * Math.pow(px, 1.2) * c.factor);
 }
 
 /** 秒 → 「3分57秒」 */
