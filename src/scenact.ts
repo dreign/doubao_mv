@@ -268,8 +268,10 @@ const MOVE_EN: Record<string, string> = {
   追光跟随: 'The follow spot travels with the subject while the camera tracks it at slow speed, keeping the face inside the beam.',
   观众推进: 'The camera pushes slowly toward the stage from audience height while heads and shoulders in the crowd slip past the foreground.',
   甩镜落拍: 'The camera whips toward the subject and lands dead on the beat.',
-  跳切: 'This single take contains one hard jump cut: the framing snaps from a looser view to a tighter view on the same axis, '
-    + 'the subject posture and mouth movement continuous across the cut, no soft transition, no flash frame, no wipe.',
+  跳切: 'JUMP CUT, two setups in one clip of the same stage: it opens on the wider framing described above and holds it, '
+    + 'then at the midpoint the image cuts hard, one frame to the next, to a tight close framing of the performer — '
+    + 'no fade, no dissolve, no whip, no blended frames; the same stage light and the same wardrobe on both sides of the cut, '
+    + 'the lyric running on unbroken. Exactly one cut in the whole clip.',
   荷兰倾斜: 'The frame is held in a strong Dutch tilt throughout the shot, the horizon slanting across the image at a clear angle, '
     + 'the subject still upright and centred toward the lens, the tilt rock steady from first frame to last.',
 };
@@ -310,12 +312,12 @@ export function fitMotionConstraints(tpl: string, m?: Motion | string): string {
   if (isJump) {
     t = t.replace(
       /One continuous take, a single shot with no cut, the whole action staying inside this frame\./gi,
-      'Everything else stays inside this frame in one continuous take.',
+      'Apart from that one cut the action stays inside this frame, with no other transition anywhere in the clip.',
     );
     t = t.replace(/One continuous take, a single shot with no cut, the whole action staying inside this frame/gi,
-      'One continuous take with exactly one hard jump cut inside it, the performance unbroken across the cut');
-    t = t.replace(/a single shot with no cut/gi, 'a single take with one hard jump cut inside it');
-    t = t.replace(/One continuous take, no cut/gi, 'One continuous take with exactly one hard jump cut');
+      'Apart from that one cut the action stays inside this frame, with no other transition');
+    t = t.replace(/a single shot with no cut/gi, 'a clip with exactly one hard cut inside it');
+    t = t.replace(/One continuous take, no cut/gi, 'One clip with exactly one hard cut inside it, no other transition');
     t = t.replace(/镜内一个连续长镜头不切换/g, '镜内做一次硬跳切后保持同轴取景');
   }
   if (isDutch) {
