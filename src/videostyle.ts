@@ -148,6 +148,10 @@ function neutralise(base: string): string {
     .replace(/8K detail/gi, 'fine detail')
     .replace(/Surreal Chinese fantasy rendering/gi, 'Chinese fantasy rendering')
     .replace(/volumetric light through mist/gi, 'light through mist')
+    // 望月仙境自带的画风锚句会和风格打架（"ink-wash / oil painting" 压在皮影、像素上会直接滑回写实）
+    .replace(/Chinese ink-wash and classical oil painting hybrid/gi, '')
+    .replace(/ink-wash/gi, '')
+    .replace(/oil painting/gi, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([,.;])/g, '$1')
     .trim();
