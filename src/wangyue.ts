@@ -312,6 +312,8 @@ export function buildWangyueSceneAvoid(seed: number, avoidSceneId?: string): { s
 export const DEFAULT_STAGE_PROMPT_WANGYUE =
   'Reference image 1 is the only singer in this shot: keep the same face shape, brows, eyes, nose and lips, '
   + 'the face fully visible, clearly lit and turned toward the camera the whole time, never turning its back. '
+  + 'Keep her hairstyle, her outfit and her overall silhouette exactly as in Reference image 1 — '
+  + 'only the setting, the light and the camera are new, never redesign her clothes or hair. '
   + 'The environment is NOT taken from any reference image — build exactly this setting and nothing else: {scene} '
   + 'Place her inside that setting as the nearest subject, sharp in the foreground, small against its scale, '
   + 'standing on the ground or platform that the setting provides, with correct perspective and contact shadow. '
