@@ -21,6 +21,9 @@ import {
 } from '../scenact';
 import { runShotWithRetry } from '../retry';
 import {
+  VIDEO_STYLES, planVideoStyles, styleById, applyStyle, stripStyle,
+} from '../videostyle';
+import {
   DEFAULT_STAGE_PROMPT_WANGYUE, buildWangyueSceneAvoid, WANGYUE_SCENES,
 } from '../wangyue';
 import {
@@ -1725,6 +1728,9 @@ type BotShot = {
   wkSceneId?: string;
   wkSceneName?: string;
   wkSceneText?: string;
+  /** 视频风格（场景×动作 / 舞台画布）：本镜锁定的风格 id 与中文名 */
+  videoStyleId?: string;
+  videoStyleName?: string;
   audioName?: string;
   /** 故事版：本镜扩写后的故事段落（展示 + 手改） */
   story?: string;
@@ -1850,6 +1856,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
   /** 背景来源：ref＝用「🎨 背景参考图」强绑定（合成首帧）；wangyue＝望月仙境三条场景线逐镜随机 */
   const [stageBgMode, setStageBgMode] = useState<'ref' | 'wangyue'>(nodeData?.stageBgMode === 'wangyue' ? 'wangyue' : 'ref');
+  /** 视频风格：styleOn 勾上才生效；styleId='auto' 走时间戳随机（前三镜不重样），其余为指定风格 */
+  const [styleOn, setStyleOn] = useState(nodeData?.styleOn === true);
+  const [styleId, setStyleId] = useState(String(nodeData?.styleId || 'cinema'));
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
@@ -2046,6 +2055,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
     const stageBeats = stage ? planStageBeats(n, planSeed, STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
+    // 视频风格：拆镜这一刻按时间种子排一套（随机模式下前三镜保证三种不同风格）
+    const styles = ((sceneAct || stage) && styleOn)
+      ? planVideoStyles(n, (planSeed ^ 0x5bf03635) >>> 0, styleId === 'auto' ? '' : styleId)
+      : [];
 
     const list: BotShot[] = [];
     let cur = s0;
@@ -2059,18 +2072,21 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 双人版：镜1图1、镜2图2、镜3图1…依次交替，随后每镜可手动改
       const person: 1 | 2 = duo ? (i % 2 === 0 ? 1 : 2) : 1;
       const beatText = story ? (beats[i]?.text || '') : stage ? stageBeatEn(act, prop) : pair ? pair.text : '';
+      const rawPrompt = (sceneAct || stage) ? fillSceneActPrompt(tpl, m, beatText)
+        : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene);
+      const st = styles[i];
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${m.label}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}`,
+        label: `镜${i + 1} · ${m.label}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
-        prompt: (sceneAct || stage) ? fillSceneActPrompt(tpl, m, beatText)
-          : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene),
+        prompt: st ? applyStyle(rawPrompt, st.id) : rawPrompt,
         motion: m.text,
         motionLabel: m.label,
         seed: planSeed + i,
         status: 'idle',
         person,
         story: beatText,
+        ...(st ? { videoStyleId: st.id, videoStyleName: st.cn } : {}),
         ...(pair
           ? { sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName }
           : {}),
@@ -2124,15 +2140,19 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
   /** 把新运镜写回某一镜：能定位到旧运镜就原地替换，否则按模板重拼（提示词已被手改过的情况）。
    *  故事版 / 场景×动作版重拼时用该镜已扩写/手改的文字，保证重排运镜不会丢内容。 */
-  const applyMotion = (shot: BotShot, m: Motion): Partial<BotShot> => ({
-    label: `镜${shot.n} · ${m.label}`,
-    motion: m.text,
-    motionLabel: m.label,
-    prompt: shot.motion && shot.prompt.includes(shot.motion)
-      ? shot.prompt.replace(shot.motion, m.text)
-      : (sceneAct || stage) ? fillSceneActPrompt(tpl, m, shot.story || '')
-        : story ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene),
-  });
+  const applyMotion = (shot: BotShot, m: Motion): Partial<BotShot> => {
+    const rebuilt = (sceneAct || stage) ? fillSceneActPrompt(tpl, m, shot.story || '')
+      : story ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene);
+    return {
+      label: `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
+      motion: m.text,
+      motionLabel: m.label,
+      // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
+      prompt: shot.motion && shot.prompt.includes(shot.motion)
+        ? applyStyle(shot.prompt.replace(shot.motion, m.text), shot.videoStyleId || '')
+        : applyStyle(rebuilt, shot.videoStyleId || ''),
+    };
+  };
 
   /** 重排全部运镜：只换景别/机位/运动，区间与种子不动，已生成的片段仍然有效 */
   const rerollMotions = () => {
@@ -2180,9 +2200,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     return {
       story: text,
       sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName,
-      prompt: shot.story && shot.prompt.includes(shot.story)
+      prompt: applyStyle(shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text),
+        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''),
       // 换了场景与动作＝换了一条片段，清掉重跑标记，点 ▶ 直接用新内容重跑
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
@@ -2232,9 +2252,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
-      prompt: shot.story && shot.prompt.includes(shot.story)
+      prompt: applyStyle(shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text),
+        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''),
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
   };
@@ -2276,6 +2296,63 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     setShots(next);
     persist({ shots: next });
   };
+
+  /** 按当前风格设置重排整片：关掉＝剥掉风格句回到原提示词；开着＝随机模式重新抽一套（前三镜不重样）。
+   *  区间、种子、运镜、场景/动作都不动，只换渲染语言；已出片的镜要重跑才会换成新风格。 */
+  const replanStyles = (on = styleOn, sid = styleId) => {
+    if (!(sceneAct || stage) || !shots.length) return;
+    const styles = on ? planVideoStyles(shots.length, freshSeed() >>> 0, sid === 'auto' ? '' : sid) : [];
+    const next = shots.map((s, i) => {
+      const st = styles[i];
+      return {
+        ...s,
+        videoStyleId: st?.id,
+        videoStyleName: st?.cn,
+        prompt: st ? applyStyle(s.prompt, st.id) : stripStyle(s.prompt),
+      };
+    });
+    setShots(next);
+    persist({ shots: next });
+  };
+
+  /** 视频风格选择区（场景×动作 / 舞台画布共用） */
+  const styleSection = (sceneAct || stage) ? (
+    <>
+      <div className="lib-head mt8">🎞 视频风格（人物 + 背景同时转）</div>
+      <label className="bot-check" title="勾上＝每一镜的人物脸、衣料、背景、光线都按下面选的风格重渲（不是加滤镜，是换整套渲染语言）；不勾＝院线电影写实">
+        <input type="checkbox" checked={styleOn} disabled={busy}
+          onChange={(e) => {
+            const v = e.target.checked;
+            setStyleOn(v);
+            persist({ styleOn: v });
+            if (shots.length) replanStyles(v, styleId);
+          }} />
+        🎞 启用视频风格（{styleId === 'auto' ? '随机 · 前三镜不重样' : (styleById(styleId)?.cn || '院线电影写实')}）
+      </label>
+      {styleOn && (
+        <>
+          <select className="bot-select nodrag" value={styleId} disabled={busy}
+            title="随机＝每次拆镜按时间戳抽一套，前三镜保证三种不同风格；指定风格＝整片统一"
+            onChange={(e) => {
+              const v = e.target.value;
+              setStyleId(v);
+              persist({ styleId: v });
+              if (shots.length) replanStyles(true, v);
+            }}>
+            <option value="auto">🎲 随机（时间因子 · 前三镜不重样）</option>
+            {VIDEO_STYLES.map((s) => (
+              <option key={s.id} value={s.id}>{s.cn}{s.id === 'cinema' ? '（默认）' : ''}</option>
+            ))}
+          </select>
+          <div className="muted tiny-text mt4">
+            {VIDEO_STYLES.length} 种风格；随机模式下前三镜必是三种不同风格，之后相邻不重复。
+            风格要靠 <b>6 步链（Pika6，默认）</b> 才咬得住：2/4 步草稿会把风格压回写实（实测）。
+            {shots.length ? ' 已排镜头会立刻换风格，但要重跑才出片。' : ' 先选风格再拆镜。'}
+          </div>
+        </>
+      )}
+    </>
+  ) : null;
 
   /** 单镜参数：只覆盖分段/种子/输出，其余沿用工作流默认 */
   const patchFor = (shot: BotShot) => {
@@ -2435,9 +2512,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         if (base) {
           submitImage = base;
           submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
-          submitPrompt = DEFAULT_STAGE_PROMPT_COMP
+          submitPrompt = applyStyle(DEFAULT_STAGE_PROMPT_COMP
             .replace(/\{story\}/g, shot.story || '')
-            .replace(/\{motion\}/g, shot.motion || '');
+            .replace(/\{motion\}/g, shot.motion || ''), shot.videoStyleId || '');
         }
       }
 
@@ -2447,10 +2524,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         const prevId = shot.wkSceneId || (idx > 0 ? list[idx - 1]?.wkSceneId : undefined);
         const wk = buildWangyueSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
         submitImage2 = null;
-        submitPrompt = DEFAULT_STAGE_PROMPT_WANGYUE
+        submitPrompt = applyStyle(DEFAULT_STAGE_PROMPT_WANGYUE
           .replace(/\{scene\}/g, wk.text)
           .replace(/\{story\}/g, shot.story || '')
-          .replace(/\{motion\}/g, shot.motion || '');
+          .replace(/\{motion\}/g, shot.motion || ''), shot.videoStyleId || '');
         list = list.map((s, i) => (i === idx
           ? { ...s, wkSceneId: wk.scene.id, wkSceneName: wk.scene.cn, wkSceneText: wk.text }
           : s));
@@ -2953,6 +3030,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               ) : (
                 <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境'}</div>
               )}
+              {styleSection}
               <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
               <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞蹈动作；不勾＝全程只有演唱律动，不排动作">
                 <input type="checkbox" checked={stageActsOn}
@@ -2992,6 +3070,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             </>
           ) : (
             <>
+              {styleSection}
               <div className="lib-head mt8">🎲 动作：在哪一类里随机</div>
               <div className="lib-chips">
                 <button className={`bot-chip${actionCat ? '' : ' on'}`} disabled={busy}
@@ -3252,6 +3331,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   {stage && !!s.wkSceneName && (
                     <div className="bot-shot-meta">
                       <span title={s.wkSceneText}>🌙 望月仙境 · {s.wkSceneName}</span>
+                    </div>
+                  )}
+                  {(sceneAct || stage) && !!s.videoStyleName && (
+                    <div className="bot-shot-meta">
+                      <span title={s.videoStyleId}>🎞 {s.videoStyleName}</span>
                     </div>
                   )}
                   {storyLike && (

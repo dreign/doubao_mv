@@ -440,6 +440,14 @@ textarea.wf-input { resize: vertical; line-height: 1.35; }
 .duo-ref-cap b { color: #be185d; flex: 0 0 auto; }
 .duo-ref-cap span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* 视频风格下拉：节点内不拖拽画布，风格太多时用原生 select 更省地方 */
+.bot-select {
+  width: 100%; margin-top: 4px; padding: 6px 8px; font-size: 12px;
+  color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 8px;
+  outline: none; cursor: pointer;
+}
+.bot-select:focus { border-color: #a78bfa; box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.15); }
+
 /* 悬停看大图：包裹层不参与布局，鼠标事件照常冒泡 */
 .hz-wrap { display: contents; }
 .hz-wrap img { cursor: zoom-in; }
