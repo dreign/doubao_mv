@@ -409,6 +409,7 @@ function stageCanvas({ workspace }) {
       stagePropsOn: true,
       stageBgBoost: true,
       stageComposite: true,
+      stageBgMode: 'ref',
       autoStitch: true,
       title: '',
       fade: 0.6,
@@ -431,8 +432,8 @@ function stageCanvas({ workspace }) {
 
   return {
     id: 'stage-canvas',
-    name: '🎤 舞台画布 · 演唱会（720P · 模型链可选 + 背景参考图）',
-    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞蹈动作 + 现场道具」——动作与道具都隔 2~3 镜才来一次，各有复选框控制是否随机入境；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。模型链可选：pi-H3 4步（默认）/ pi-H3 2步 / Pika6 6步 / H3 原生 4步；默认 720P（0.92MP ≈ 720×1280），产物前缀 stagecanvas。',
+    name: '🎤 舞台画布 · 演唱会（720P · 模型链可选 + 背景两选一）',
+    note: '由「故事 pi 画布」改造：去掉故事概要，改为「演唱会运镜 + 舞蹈动作 + 现场道具」——动作与道具都隔 2~3 镜才来一次，各有复选框控制是否随机入境；图1 人物、图2 背景舞台，人物开口唱、身后乐队一直在演奏。背景两种来源：①背景参考图（默认，强绑定，人物抠图贴进你的舞台）②望月仙境（人间古境 / 天宫仙阙 / 星河神坛三线，8 层子元素按时间种子逐镜随机组合）。模型默认 Pika6 6 步（口型最准），可切 pi-H3 4步 / pi-H3 2步 / H3 原生 4步；默认 720P（0.92MP ≈ 720×1280），产物前缀 stagecanvas。',
     workflowId,
     nodes,
     edges,

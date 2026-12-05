@@ -21,6 +21,9 @@ import {
 } from '../scenact';
 import { runShotWithRetry } from '../retry';
 import {
+  DEFAULT_STAGE_PROMPT_WANGYUE, buildWangyueSceneAvoid, WANGYUE_SCENES,
+} from '../wangyue';
+import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn,
   type StageProp,
@@ -1718,6 +1721,10 @@ type BotShot = {
   stageBase?: string;
   /** 合成图对应的素材指纹（人物|背景），不一致时重新合成（服务端按文件哈希还有一层缓存） */
   stageBaseSrc?: string;
+  /** 舞台画布「望月仙境」：本镜随机到的场景体系与拼好的场景描述 */
+  wkSceneId?: string;
+  wkSceneName?: string;
+  wkSceneText?: string;
   audioName?: string;
   /** 故事版：本镜扩写后的故事段落（展示 + 手改） */
   story?: string;
@@ -1841,6 +1848,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
   // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
   const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
+  /** 背景来源：ref＝用「🎨 背景参考图」强绑定（合成首帧）；wangyue＝望月仙境三条场景线逐镜随机 */
+  const [stageBgMode, setStageBgMode] = useState<'ref' | 'wangyue'>(nodeData?.stageBgMode === 'wangyue' ? 'wangyue' : 'ref');
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
@@ -2404,7 +2413,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       let submitImage = mainImage;
       let submitImage2 = extraImage;
       let submitPrompt = shot.prompt;
-      if (stage && stageComposite && bgRef) {
+      if (stage && stageBgMode !== 'wangyue' && stageComposite && bgRef) {
         const srcKey = `${mainImage}|${bgRef}`;
         let base = shot.stageBase && shot.stageBaseSrc === srcKey ? shot.stageBase : '';
         if (!base) {
@@ -2432,6 +2441,23 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         }
       }
 
+      // 望月仙境：场地不吃任何参考图，按「时间因子 + 镜号」现拼三条场景线之一（每层子元素各抽一条），
+      // 并避开上一镜用过的体系，让整片在 人间古境 / 天宫仙阙 / 星河神坛 之间轮换而不是一路同景。
+      if (stage && stageBgMode === 'wangyue') {
+        const prevId = shot.wkSceneId || (idx > 0 ? list[idx - 1]?.wkSceneId : undefined);
+        const wk = buildWangyueSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
+        submitImage2 = null;
+        submitPrompt = DEFAULT_STAGE_PROMPT_WANGYUE
+          .replace(/\{scene\}/g, wk.text)
+          .replace(/\{story\}/g, shot.story || '')
+          .replace(/\{motion\}/g, shot.motion || '');
+        list = list.map((s, i) => (i === idx
+          ? { ...s, wkSceneId: wk.scene.id, wkSceneName: wk.scene.cn, wkSceneText: wk.text }
+          : s));
+        setShots(list);
+        persist({ shots: list });
+      }
+
       const { runId } = await api.runWorkflow({
         workflowId,
         image: submitImage,
@@ -2442,7 +2468,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         width: params.width,
         height: params.height,
         patch: patchFor({ ...shot, seed }),
-        image2Twice: stage && stageBgBoost && !!extraImage,
+        image2Twice: stage && stageBgMode !== 'wangyue' && stageBgBoost && !!extraImage,
         refImageSize: stage && stageRefMax ? 'max' : undefined,
         outputName: `${(story || sceneAct || stage) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
       });
@@ -2754,7 +2780,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           </div>
           <div className="muted tiny-text mt4">
             {ref1 ? '人物参考图就绪' : `把「👤 人物参考图」节点连到本节点（已连 ${refLinked} 个）`}
-            {stage && (bgRef ? ' · 背景参考图就绪' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）')}
+            {stage && (stageBgMode === 'wangyue'
+              ? ' · 背景＝望月仙境（逐镜随机，不吃图2）'
+              : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
           </div>
         </>
       ) : duo ? (
@@ -2904,6 +2932,27 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
           {stage ? (
             <>
+              <div className="lib-head mt8">🖼 背景来源</div>
+              <div className="lib-chips">
+                <button className={`bot-chip${stageBgMode === 'ref' ? ' on' : ''}`} disabled={busy}
+                  title="默认：把「🎨 背景参考图」当唯一场地——人物抠出来贴进你的舞台再生成，场地 100% 来自你给的图（实测唯一可靠）"
+                  onClick={() => { setStageBgMode('ref'); persist({ stageBgMode: 'ref' }); }}>
+                  🎨 背景参考图（强绑定）
+                </button>
+                <button className={`bot-chip${stageBgMode === 'wangyue' ? ' on' : ''}`} disabled={busy}
+                  title="望月仙境：只用三条场景线（人间古境 / 天宫仙阙 / 星河神坛），每线 8 层子元素按时间因子逐镜随机组合，不吃背景图"
+                  onClick={() => { setStageBgMode('wangyue'); persist({ stageBgMode: 'wangyue' }); }}>
+                  🌙 望月仙境（逐镜随机）
+                </button>
+              </div>
+              {stageBgMode === 'wangyue' ? (
+                <div className="muted tiny-text mt4">
+                  望月仙境：<b>不使用</b>「🎨 背景参考图」——{WANGYUE_SCENES.length} 条场景线 ×{WANGYUE_SCENES[0].layers.length} 层子元素，
+                  按时间种子逐镜重拼，相邻两镜不撞同一体系；人物仍是图1 的脸，现场演唱
+                </div>
+              ) : (
+                <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境'}</div>
+              )}
               <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
               <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞蹈动作；不勾＝全程只有演唱律动，不排动作">
                 <input type="checkbox" checked={stageActsOn}
@@ -2925,13 +2974,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🎪 现场道具（{STAGE_PROPS.length} 件）
               </label>
-              <label className="bot-check" title="勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时">
-                <input type="checkbox" checked={stageBgBoost}
+              <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode === 'wangyue' ? '（望月仙境模式下不生效）' : ''}`}>
+                <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode === 'wangyue'}
                   onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
                 🏟 背景强绑定（图2 双注入）
               </label>
-              <label className="bot-check" title="勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台">
-                <input type="checkbox" checked={stageComposite}
+              <label className="bot-check" title={`勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台${stageBgMode === 'wangyue' ? '（望月仙境模式下不生效）' : ''}`}>
+                <input type="checkbox" checked={stageComposite} disabled={stageBgMode === 'wangyue'}
                   onChange={(e) => { setStageComposite(e.target.checked); persist({ stageComposite: e.target.checked }); }} />
                 🎬 背景合成（人物贴进背景舞台再生成）
               </label>
@@ -3198,6 +3247,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   {stage && !!s.stageBase && (
                     <div className="bot-shot-meta">
                       <span title={s.stageBase}>🖼 已合成进背景（这一镜用的是合成图）</span>
+                    </div>
+                  )}
+                  {stage && !!s.wkSceneName && (
+                    <div className="bot-shot-meta">
+                      <span title={s.wkSceneText}>🌙 望月仙境 · {s.wkSceneName}</span>
                     </div>
                   )}
                   {storyLike && (
