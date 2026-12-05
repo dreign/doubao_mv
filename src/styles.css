@@ -439,3 +439,20 @@ textarea.wf-input { resize: vertical; line-height: 1.35; }
 .duo-ref-cap { display: flex; gap: 6px; align-items: center; font-size: 10px; margin-top: 3px; }
 .duo-ref-cap b { color: #be185d; flex: 0 0 auto; }
 .duo-ref-cap span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 悬停看大图：包裹层不参与布局，鼠标事件照常冒泡 */
+.hz-wrap { display: contents; }
+.hz-wrap img { cursor: zoom-in; }
+.hz-card {
+  position: fixed; z-index: 9999; pointer-events: none;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 6px;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28);
+}
+.hz-card img {
+  display: block; border-radius: 8px; background: #f8fafc;
+  max-width: min(62vw, 620px); max-height: min(72vh, 560px);
+}
+.hz-cap {
+  font-size: 11px; color: var(--muted); padding: 5px 6px 1px;
+  max-width: min(62vw, 620px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

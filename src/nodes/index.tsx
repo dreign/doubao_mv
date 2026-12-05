@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Handle, Position, useNodeId, useReactFlow } from '@xyflow/react';
 import { api, pollJob } from '../api';
 import { useCanvas, missingAssets, songTitleFromAsset, type WfNodeConfig } from '../store';
@@ -183,6 +184,38 @@ function NodeShell({ label, icon, children, accent = '#60a5fa', width }: {
   );
 }
 
+/** 鼠标悬停看大图：预览用 portal 挂到 body，
+ *  绕开 React Flow 节点的缩放 transform 与 overflow 裁剪，怎么缩放画布都不会被切掉。 */
+function HoverZoom({ src, alt, caption, children }: {
+  src?: string; alt?: string; caption?: string; children: React.ReactNode;
+}) {
+  const [pos, setPos] = useState<{ x: number; y: number; flip: boolean; up: boolean } | null>(null);
+  if (!src) return <>{children}</>;
+  const MAXW = 620, MAXH = 560, GAP = 24;
+  const track = (e: React.MouseEvent) => setPos({
+    x: e.clientX,
+    y: e.clientY,
+    flip: e.clientX + GAP + MAXW > window.innerWidth,
+    up: e.clientY + GAP + MAXH > window.innerHeight,
+  });
+  return (
+    <span className="hz-wrap"
+      onMouseEnter={track} onMouseMove={track} onMouseLeave={() => setPos(null)}>
+      {children}
+      {pos && createPortal(
+        <div className="hz-card" style={{
+          left: pos.flip ? undefined : pos.x + GAP,
+          right: pos.flip ? window.innerWidth - pos.x + GAP : undefined,
+          top: pos.up ? undefined : pos.y + 12,
+          bottom: pos.up ? window.innerHeight - pos.y + 12 : undefined,
+        }}>
+          <img src={src} alt={alt || ''} />
+          {caption ? <div className="hz-cap" title={caption}>{caption}</div> : null}
+        </div>, document.body)}
+    </span>
+  );
+}
+
 function useUpload(kind: 'image' | 'audio' | 'lyrics') {
   const setAsset = useCanvas((s) => s.setAsset);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -215,8 +248,10 @@ export function ImageNode() {
       {asset ? (
         <>
           {/* object-fit: contain：默认完整显示整张图，不裁切；滑块只改变显示区域大小 */}
-          <div className="asset-preview" style={{ height: previewSize }} title="点击滑块可调节显示大小">
-            <img src={asset.url} alt="参考图" />
+          <div className="asset-preview" style={{ height: previewSize }} title="点击滑块可调节显示大小；悬停看大图">
+            <HoverZoom src={asset.url} alt="参考图" caption={asset.name}>
+              <img src={asset.url} alt="参考图" />
+            </HoverZoom>
           </div>
           <div className="row gap8 mt8 nodrag">
             <span className="muted tiny-text" style={{ whiteSpace: 'nowrap' }}>大小</span>
@@ -275,8 +310,10 @@ export function RefImageNode() {
         onChange={(e) => { onFile(e.target.files?.[0]); e.currentTarget.value = ''; }} />
       {image ? (
         <>
-          <div className="asset-preview" style={{ height: 170 }}>
-            <img src={mediaUrl(image)} alt="人物参考图" />
+          <div className="asset-preview" style={{ height: 170 }} title="悬停看大图">
+            <HoverZoom src={mediaUrl(image)} alt="人物参考图" caption={imageName}>
+              <img src={mediaUrl(image)} alt="人物参考图" />
+            </HoverZoom>
           </div>
           <div className="row gap8 mt8">
             <div className="asset-name" style={{ flex: 1 }} title={imageName}>{imageName}</div>
@@ -2688,9 +2725,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="duo-refs mt8">
             <div className="duo-ref" style={{ maxWidth: 160 }}>
               <div className="duo-ref-pic">
-                {ref1
-                  ? <img src={mediaUrl(ref1)} alt="人物参考图" title={ref1Name} />
-                  : <span className="duo-ref-empty">未连接</span>}
+                <HoverZoom src={ref1 ? mediaUrl(ref1) : undefined} alt="人物参考图" caption={ref1Name}>
+                  {ref1
+                    ? <img src={mediaUrl(ref1)} alt="人物参考图" title={ref1Name} />
+                    : <span className="duo-ref-empty">未连接</span>}
+                </HoverZoom>
               </div>
               <div className="duo-ref-cap">
                 <b>{stage ? '人物（图1）' : '人物'}</b>
@@ -2700,9 +2739,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             {stage && (
               <div className="duo-ref" style={{ maxWidth: 160 }}>
                 <div className="duo-ref-pic">
-                  {bgRef
-                    ? <img src={mediaUrl(bgRef)} alt="背景参考图" title={bgRefName} />
-                    : <span className="duo-ref-empty">未连接</span>}
+                  <HoverZoom src={bgRef ? mediaUrl(bgRef) : undefined} alt="背景参考图" caption={bgRefName}>
+                    {bgRef
+                      ? <img src={mediaUrl(bgRef)} alt="背景参考图" title={bgRefName} />
+                      : <span className="duo-ref-empty">未连接</span>}
+                  </HoverZoom>
                 </div>
                 <div className="duo-ref-cap">
                   <b>舞台（图2）</b>
@@ -2723,9 +2764,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             {[{ slot: 1, img: ref1, name: ref1Name }, { slot: 2, img: ref2, name: ref2Name }].map((r) => (
               <div className="duo-ref" key={r.slot}>
                 <div className="duo-ref-pic">
-                  {r.img
-                    ? <img src={mediaUrl(r.img)} alt={`图${r.slot}`} title={r.name} />
-                    : <span className="duo-ref-empty">未连接</span>}
+                  <HoverZoom src={r.img ? mediaUrl(r.img) : undefined} alt={`图${r.slot}`} caption={r.name}>
+                    {r.img
+                      ? <img src={mediaUrl(r.img)} alt={`图${r.slot}`} title={r.name} />
+                      : <span className="duo-ref-empty">未连接</span>}
+                  </HoverZoom>
                 </div>
                 <div className="duo-ref-cap">
                   <b>图{r.slot}</b>
