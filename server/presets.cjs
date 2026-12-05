@@ -533,11 +533,12 @@ function voiceoverCanvas({ workspace }) {
 
   const nodes = [
     node(`${prefix}-ref`, 'refimage', '👤 人物参考图（口播出镜的人）', -400, 60),
+    node(`${prefix}-prod`, 'refimage', '📦 产品参考图（只给产品特写镜）', -400, 380),
     node(`${prefix}-vo`, 'voiceover', '🎙 口播稿（Breeze-TTS-2）', 0, 60, {
       voiceId: 'f_warm', voiceSpeed: 'normal', voiceEmotion: 'calm',
       voiceSeed: seedNow, voiceSeedLock: true,
     }),
-    node(`${prefix}-stage`, 'sceneactstage', '🎬 场景画布（口播版）', 500, 60, {
+    node(`${prefix}-stage`, 'voicestage', '🎙 口播镜头（半身/全身/产品特写）', 500, 60, {
       workflowId,
       audioStart: '0:00',
       shotSeconds: 8,
@@ -560,14 +561,15 @@ function voiceoverCanvas({ workspace }) {
   ];
   const edges = [
     { id: `e-${prefix}-ref`, source: `${prefix}-ref`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#f9a8d4' } },
+    { id: `e-${prefix}-prod`, source: `${prefix}-prod`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#fbbf24' } },
     { id: `e-${prefix}-vo`, source: `${prefix}-vo`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#a78bfa' } },
     { id: `e-${prefix}-out`, source: `${prefix}-stage`, sourceHandle: 'out', target: `${prefix}-stitch`, targetHandle: 'in', animated: true, style: { stroke: '#f97316' } },
   ];
 
   return {
     id: 'voiceover-canvas',
-    name: '🎙 口播画布 · 口播稿 → Breeze-TTS-2 → 数字人对口型',
-    note: '复制「场景×动作画布」，把 MP3 入口换成「🎙 口播稿」节点：多行文本框写稿 → 选音色（12 个预设，女/男可筛）+ 情绪 + 语速（慢/正常/快，映射进 instruction 自然语言描述）+ 固定 seed（可🎲重掷，勾选固定后同稿同声）→ 本地 Breeze-TTS-2 出 MP3，节点里直接试听。这条 MP3 自动挂成画布音频：场景画布按它的真实时长拆分镜，Pika6 6 步音频驱动数字人对口型把稿说完。场景×动作与视频风格开关沿用场景画布。产物前缀 voiceact，约 3 分钟/镜，配音首跑要加载模型约 1~2 分钟。',
+    name: '🎙 口播画布 · 口播稿 → Breeze-TTS-2 → 数字人口播（半身/全身/产品特写）',
+    note: '口播专用画布（已去掉「场景×动作」模板库）：🎙 口播稿多行文本 → 选音色（12 个预设，女/男可筛）+ 情绪 + 语速（慢/正常/快，映射进 instruction）+ 固定 seed（🎲 可重掷）→ 本地 Breeze-TTS-2 出 MP3，节点里直接试听 → 这条 MP3 自动挂成画布音频。右侧「🎙 口播镜头」按配音真实时长拆分镜，人物（图1）对着镜头说话，镜头只在三档之间切换：中景半身（口型主镜，默认）、全景全身（交代人和场地）、产品特写（只拍手和产品图2，盖口播 B-roll）。第 1 镜一定是半身（黄金三秒先给脸），前 3 镜尽量三种都来一次，之后按 50/25/25 加权且相邻两镜不撞同一档；机位角度与摄影机运动按时间戳逐镜随机。没接产品参考图时产品特写会自动降级成半身/全身。视频风格勾选后同样生效。产物前缀 voicestage，Pika6 6 步 0.6MP 约 3 分钟/镜；配音首跑要加载模型约 1~2 分钟。',
     workflowId,
     nodes,
     edges,

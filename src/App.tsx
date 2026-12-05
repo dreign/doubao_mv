@@ -11,15 +11,15 @@ import type { JobState } from './types';
 import './styles.css';
 
 const ALLOWED: Record<NodeKind, NodeKind[]> = {
-  image: ['analyze', 'botstage'], refimage: ['duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage', 'workflow'],
+  image: ['analyze', 'botstage'], refimage: ['duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage', 'voicestage', 'workflow'],
   videoref: ['workflow'],
-  audio: ['analyze', 'botstage', 'duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage'],
-  voiceover: ['sceneactstage', 'stagecanvasstage', 'pikastage', 'botstage', 'duostage', 'analyze', 'stitch'],
+  audio: ['analyze', 'botstage', 'duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage', 'voicestage'],
+  voiceover: ['voicestage', 'sceneactstage', 'stagecanvasstage', 'pikastage', 'botstage', 'duostage', 'analyze', 'stitch'],
   lyrics: ['analyze'],
   analyze: ['storyboard'], storyboard: ['keyframe'], keyframe: ['generate'],
   generate: ['export'], export: [], workflow: ['stitch'], stitch: [],
   botstage: ['stitch'], duostage: ['stitch'], pikastage: ['stitch'], storystage: ['stitch'],
-  storypikastage: ['stitch'], storypistage: ['stitch'], sceneactstage: ['stitch'], stagecanvasstage: ['stitch'],
+  storypikastage: ['stitch'], storypistage: ['stitch'], sceneactstage: ['stitch'], stagecanvasstage: ['stitch'], voicestage: ['stitch'],
 };
 
 /** 时间轴缩略视频：默认展示首帧，悬停播放、移出暂停，避免所有镜头同时解码 */
@@ -310,6 +310,7 @@ function Canvas() {
             <option value="pikastage">🎞 Pika6 bot 导演台</option>
             <option value="storypikastage">📖 故事 Pika 画布</option>
             <option value="sceneactstage">🎬 场景×动作画布</option>
+            <option value="voicestage">🎙 口播镜头（半身/全身/产品特写）</option>
             <option value="stagecanvasstage">🎤 舞台画布</option>
             <option value="storystage">📖 故事 bot 画布（旧）</option>
           </select>
@@ -342,7 +343,7 @@ function Canvas() {
             {presetBusy ? '载入中…' : '🎬 场景×动作画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('voiceover-canvas')} disabled={presetBusy}
-            title="载户口播画布（场景×动作画布的复制版）：🎙 口播稿多行输入 → Breeze-TTS-2 音色库（女/男 12 音色）+ 情绪 + 语速 + 固定 seed → 生成可试听 MP3 → 自动挂成画布音频 → 场景画布按它拆分镜，数字人对口型把稿说完">
+            title="载户口播画布：🎙 口播稿多行（去掉 MP3 入口）→ Breeze-TTS-2 音色库（女/男 12 音色）+ 情绪 + 语速 + 固定 seed → 生成可试听 MP3 → 自动挂成画布音频 → 口播镜头按它拆分镜：人物对着镜头说话，只在 中景半身 / 全景全身 / 产品特写 三档切换（已去掉场景×动作）">
             {presetBusy ? '载入中…' : '🎙 口播画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('stage-canvas')} disabled={presetBusy}
@@ -390,6 +391,8 @@ function Canvas() {
                 : k === 'storypistage' ? '#fbbf24'
                 : k === 'sceneactstage' ? '#f97316'
                 : k === 'stagecanvasstage' ? '#e879f9'
+                : k === 'voicestage' ? '#c084fc'
+                : k === 'voiceover' ? '#a78bfa'
                 : k === 'refimage' ? '#f9a8d4'
                 : k === 'videoref' ? '#38bdf8'
                 : k === 'workflow' ? '#818cf8' : '#93c5fd';
@@ -530,3 +533,4 @@ function Canvas() {
 export default function App() {
   return <ReactFlowProvider><Canvas /></ReactFlowProvider>;
 }
+
