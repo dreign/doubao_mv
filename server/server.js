@@ -252,6 +252,7 @@ async function api(req, res, url) {
       presets.motionTransfer({ workspace: WORKSPACE }),
       presets.storyPikaBot({ workspace: WORKSPACE }),
       presets.sceneActCanvas({ workspace: WORKSPACE }),
+      presets.voiceoverCanvas({ workspace: WORKSPACE }),
       presets.stageCanvas({ workspace: WORKSPACE }),
       presets.storyBot({ workspace: WORKSPACE }),
     ];
@@ -269,6 +270,7 @@ async function api(req, res, url) {
     if (id === 'motion-transfer') return ok(res, presets.motionTransfer({ workspace: WORKSPACE }));
     if (id === 'story-pika') return ok(res, presets.storyPikaBot({ workspace: WORKSPACE }));
     if (id === 'scene-act') return ok(res, presets.sceneActCanvas({ workspace: WORKSPACE }));
+    if (id === 'voiceover-canvas') return ok(res, presets.voiceoverCanvas({ workspace: WORKSPACE }));
     if (id === 'stage-canvas') return ok(res, presets.stageCanvas({ workspace: WORKSPACE }));
     // 旧入口兼容：原「故事 pi 画布」已改造为舞台画布
     if (id === 'story-pi') return ok(res, presets.stageCanvas({ workspace: WORKSPACE }));

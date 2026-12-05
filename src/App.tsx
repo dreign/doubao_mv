@@ -13,7 +13,9 @@ import './styles.css';
 const ALLOWED: Record<NodeKind, NodeKind[]> = {
   image: ['analyze', 'botstage'], refimage: ['duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage', 'workflow'],
   videoref: ['workflow'],
-  audio: ['analyze', 'botstage', 'duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage'], lyrics: ['analyze'],
+  audio: ['analyze', 'botstage', 'duostage', 'pikastage', 'storystage', 'storypikastage', 'storypistage', 'sceneactstage', 'stagecanvasstage'],
+  voiceover: ['sceneactstage', 'stagecanvasstage', 'pikastage', 'botstage', 'duostage', 'analyze', 'stitch'],
+  lyrics: ['analyze'],
   analyze: ['storyboard'], storyboard: ['keyframe'], keyframe: ['generate'],
   generate: ['export'], export: [], workflow: ['stitch'], stitch: [],
   botstage: ['stitch'], duostage: ['stitch'], pikastage: ['stitch'], storystage: ['stitch'],
@@ -296,6 +298,7 @@ function Canvas() {
             <option value="">＋ 添加节点</option>
             <option value="image">人物参考图</option><option value="refimage">👤 人物参考图（双人用）</option>
             <option value="videoref">🎞 动作参考视频</option><option value="audio">歌曲 MP3</option>
+            <option value="voiceover">🎙 口播稿（Breeze-TTS-2）</option>
             <option value="lyrics">歌词</option><option value="analyze">节拍分析</option>
             <option value="storyboard">分镜台</option><option value="keyframe">首帧图</option>
             <option value="generate">H3 生成</option>
@@ -337,6 +340,10 @@ function Canvas() {
           <button className="btn" onClick={() => newCanvas('scene-act')} disabled={presetBusy}
             title="载入场景×动作画布：180 个背景场景（6 类，每类 30）× 180 个有脸动作（6 类，每类 30）随机配对，可在单个类别里随机，也可全池随机；人物照参考图的脸演；固定 Pika6 6 步，产物前缀 sceneact">
             {presetBusy ? '载入中…' : '🎬 场景×动作画布'}
+          </button>
+          <button className="btn" onClick={() => newCanvas('voiceover-canvas')} disabled={presetBusy}
+            title="载户口播画布（场景×动作画布的复制版）：🎙 口播稿多行输入 → Breeze-TTS-2 音色库（女/男 12 音色）+ 情绪 + 语速 + 固定 seed → 生成可试听 MP3 → 自动挂成画布音频 → 场景画布按它拆分镜，数字人对口型把稿说完">
+            {presetBusy ? '载入中…' : '🎙 口播画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('stage-canvas')} disabled={presetBusy}
             title="载入舞台画布（原故事 pi 画布改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜，舞蹈动作与现场道具都隔 2~3 镜才来一次（观众荧光棒、舞台烟雾、冷焰火…）；人物开口唱、身后乐队一直在演奏。固定 pi-H3 4 步 DWD + Sage，产物前缀 stagecanvas">

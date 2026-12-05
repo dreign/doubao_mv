@@ -27,6 +27,10 @@ import {
   DEFAULT_STAGE_PROMPT_WANGYUE, buildWangyueSceneAvoid, WANGYUE_SCENES,
 } from '../wangyue';
 import {
+  speak, VOICES, SPEEDS, EMOTIONS, DEFAULT_VO_TEXT, buildInstruction, freshVoiceSeed,
+  type VoiceGender, type VoiceSpeed, type VoiceEmotion,
+} from '../tts';
+import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn,
   type StageProp,
@@ -421,6 +425,147 @@ export function AudioNode() {
       )}
       {!asset && <div className="asset-hint mt8">未就绪 · 点击上传歌曲文件</div>}
       {error && <div className="err">{error}</div>}
+    </NodeShell>
+  );
+}
+
+/** 口播稿节点：多行文本 → Breeze-TTS-2 音色库 + 固定 seed → 可预览 MP3 → 当成画布音频喂给场景画布 */
+export function VoiceoverNode() {
+  const nodeId = useNodeId();
+  const nodeData = useCanvas((s) => (nodeId ? s.nodes.find((n: any) => n.id === nodeId)?.data : undefined)) as any;
+  const asset = useCanvas((s) => s.assets.audio);
+  const setAsset = useCanvas((s) => s.setAsset);
+
+  const [text, setText] = useState(String(nodeData?.voiceText ?? DEFAULT_VO_TEXT));
+  const [voiceId, setVoiceId] = useState(String(nodeData?.voiceId ?? 'f_warm'));
+  const [speed, setSpeed] = useState<VoiceSpeed>((['slow', 'normal', 'fast'] as VoiceSpeed[]).includes(nodeData?.voiceSpeed) ? nodeData.voiceSpeed : 'normal');
+  const [emotion, setEmotion] = useState<VoiceEmotion>(EMOTIONS.some((e) => e.id === nodeData?.voiceEmotion) ? nodeData.voiceEmotion : 'calm');
+  const [seed, setSeed] = useState(Number(nodeData?.voiceSeed) || freshVoiceSeed());
+  const [lockSeed, setLockSeed] = useState(nodeData?.voiceSeedLock !== false);
+  const [gender, setGender] = useState<'all' | VoiceGender>('all');
+  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState('');
+  const [err, setErr] = useState('');
+  const [dur, setDur] = useState(0);
+  const [instruction, setInstruction] = useState(String(nodeData?.voiceInstruction ?? ''));
+
+  const persist = (patch: Record<string, unknown>) => {
+    if (nodeId) useCanvas.getState().setNodeData(nodeId, patch);
+  };
+  const voice = VOICES.find((v) => v.id === voiceId) || VOICES[0];
+  const ins = buildInstruction(voiceId, emotion, speed);
+  const chars = text.replace(/\s/g, '').length;
+
+  // 画布上已有音频（比如上一次生成的）→ 读一次时长
+  useEffect(() => {
+    const p = asset?.path;
+    if (!p) { setDur(0); return; }
+    let alive = true;
+    api.probe(p).then((d) => { if (alive) setDur(d.duration || 0); }).catch(() => {});
+    return () => { alive = false; };
+  }, [asset?.path]);
+
+  const onSpeak = async () => {
+    setBusy(true); setErr(''); setStage('提交中…');
+    try {
+      const finalSeed = lockSeed ? seed : freshVoiceSeed();
+      if (!lockSeed) { setSeed(finalSeed); persist({ voiceSeed: finalSeed }); }
+      const r = await speak({
+        text, instruction: ins, seed: finalSeed, tag: voice.id,
+        onStage: (s, p, el) => setStage(`${s}${el ? ` · ${el}s` : ''}`),
+      });
+      setAsset('audio', r.asset);
+      setDur(r.duration);
+      setInstruction(ins);
+      persist({
+        voiceText: text, voiceId, voiceSpeed: speed, voiceEmotion: emotion,
+        voiceSeed: finalSeed, voiceSeedLock: lockSeed, voiceInstruction: ins,
+        voiceFile: r.asset.path, voiceSeconds: r.duration, voiceElapsed: r.elapsed,
+      });
+      setStage(`完成 · 用时 ${r.elapsed}s`);
+    } catch (e: any) {
+      setErr(e.message || String(e));
+      setStage('');
+    } finally { setBusy(false); }
+  };
+
+  const list = VOICES.filter((v) => gender === 'all' || v.gender === gender);
+  const est = Math.max(25, Math.round(chars * 0.6 + 20));
+
+  return (
+    <NodeShell label="🎙 口播稿（Breeze-TTS-2）" icon="🎙" accent="#a78bfa" width={420}>
+      <Handle type="source" position={Position.Right} id="out" />
+      <div className="muted tiny-text">多行口播稿 · 一行一句更自然</div>
+      <textarea className="nodrag nowheel vo-text" rows={7} value={text} spellCheck={false}
+        placeholder="在这里写口播稿…"
+        onChange={(e) => { setText(e.target.value); persist({ voiceText: e.target.value }); }} />
+      <div className="row gap8" style={{ justifyContent: 'space-between' }}>
+        <span className="muted tiny-text">{chars} 字 · 预计 {Math.round(chars / 5)}s 音长 · 生成约 {est}s</span>
+        <button className="btn tiny ghost" onClick={() => {
+          const t = DEFAULT_VO_TEXT; setText(t); persist({ voiceText: t });
+        }}>重置稿</button>
+      </div>
+
+      <div className="row gap8 mt8">
+        <select className="bot-select nodrag" value={gender} title="按性别筛选音色"
+          onChange={(e) => setGender(e.target.value as any)}>
+          <option value="all">全部音色</option>
+          <option value="female">女声</option>
+          <option value="male">男声</option>
+        </select>
+        <select className="bot-select nodrag" value={voiceId} title="Breeze-TTS-2 音色（靠 instruction 描述，无枚举）"
+          onChange={(e) => { setVoiceId(e.target.value); persist({ voiceId: e.target.value }); }}>
+          {list.map((v) => <option key={v.id} value={v.id}>{v.gender === 'female' ? '♀' : '♂'} {v.name} · {v.tag}</option>)}
+        </select>
+      </div>
+
+      <div className="row gap8 mt8">
+        <select className="bot-select nodrag" value={speed} title="语速（映射成 instruction 描述）"
+          onChange={(e) => { setSpeed(e.target.value as VoiceSpeed); persist({ voiceSpeed: e.target.value }); }}>
+          {SPEEDS.map((s) => <option key={s.id} value={s.id}>语速 {s.name} · {s.hint}</option>)}
+        </select>
+        <select className="bot-select nodrag" value={emotion} title="情绪"
+          onChange={(e) => { setEmotion(e.target.value as VoiceEmotion); persist({ voiceEmotion: e.target.value }); }}>
+          {EMOTIONS.map((s) => <option key={s.id} value={s.id}>情绪 {s.name}</option>)}
+        </select>
+      </div>
+
+      <div className="row gap8 mt8 nodrag">
+        <span className="muted tiny-text" style={{ whiteSpace: 'nowrap' }}>seed</span>
+        <input className="nodrag" type="number" value={seed} style={{ width: 118 }}
+          onChange={(e) => { const v = Number(e.target.value) || 0; setSeed(v); persist({ voiceSeed: v }); }} />
+        <button className="btn tiny" title="换一个时间戳种子（音色会重掷）"
+          onClick={() => { const v = freshVoiceSeed(); setSeed(v); persist({ voiceSeed: v }); }}>🎲</button>
+        <label className="bot-check" style={{ marginTop: 0 }} title="勾选＝固定 seed，同一稿同音色可复现">
+          <input type="checkbox" checked={lockSeed} onChange={(e) => { setLockSeed(e.target.checked); persist({ voiceSeedLock: e.target.checked }); }} />
+          固定 seed
+        </label>
+        <button className="btn tiny primary" onClick={onSpeak} disabled={busy || !chars}>
+          {busy ? '生成中…' : '🔊 生成配音'}
+        </button>
+      </div>
+
+      <div className="muted tiny-text mt8" title={ins}>instruction：{ins}</div>
+      {stage && <div className={`muted tiny-text ${busy ? 'blink' : ''}`}>{stage}</div>}
+      {err && <div className="err">{err}</div>}
+
+      {asset ? (
+        <>
+          <div className="asset-row">
+            <div className="file-icon">🎙</div>
+            <div className="asset-meta">
+              <div className="asset-name" title={asset.path}>{asset.name}</div>
+              <div className="muted">{dur ? `口播 ${dur.toFixed(2)}s · ${(voice.gender === 'female' ? '女' : '男')}声 ${voice.name}` : '读取时长中…'}</div>
+            </div>
+            <button className="btn tiny" onClick={() => setAsset('audio', null)} title="清掉画布音频">✕</button>
+          </div>
+          <audio className="audio-player nodrag nowheel" controls preload="metadata" src={asset.url} />
+          <div className="muted tiny-text mt8">这条 MP3 已挂到画布音频：场景画布按它的时长拆分镜，数字人对口型说话。</div>
+        </>
+      ) : (
+        <div className="asset-hint mt8">未生成 · 写完稿点「生成配音」</div>
+      )}
+      {instruction && instruction !== ins && <div className="muted tiny-text mt4">上次生效：{instruction}</div>}
     </NodeShell>
   );
 }
@@ -3586,6 +3731,7 @@ export const nodeTypes = {
   refimage: RefImageNode,
   videoref: VideoRefNode,
   audio: AudioNode,
+  voiceover: VoiceoverNode,
   lyrics: LyricsNode,
   analyze: AnalyzeNode,
   storyboard: StoryboardNode,

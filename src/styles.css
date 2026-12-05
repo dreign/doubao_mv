@@ -464,3 +464,11 @@ textarea.wf-input { resize: vertical; line-height: 1.35; }
   font-size: 11px; color: var(--muted); padding: 5px 6px 1px;
   max-width: min(62vw, 620px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* 口播画布：多行口播稿输入框 */
+.vo-text {
+  width: 100%; resize: vertical; min-height: 118px; line-height: 1.55; font-size: 12px;
+  margin-top: 6px; padding: 7px 9px; border-radius: 8px;
+  border: 1px solid #ddd6fe; background: #faf8ff; color: #1f2937;
+}
+.vo-text:focus { outline: none; border-color: #a78bfa; box-shadow: 0 0 0 2px #ede9fe; }

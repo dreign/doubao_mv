@@ -521,6 +521,66 @@ function sceneActCanvas({ workspace }) {
     missing,
   };
 }
+/** 口播画布：复制「场景×动作画布」，把 ① 歌曲 MP3 换成「🎙 口播稿（Breeze-TTS-2）」节点。
+ *  口播稿 → 音色库 + 固定 seed → 生成 MP3（可预览）→ 挂成画布音频 → 场景画布按它的时长拆分镜，
+ *  数字人对口型说这段稿。节点结构与 scene-act 同构，产物前缀 voiceact 以便并存。 */
+function voiceoverCanvas({ workspace }) {
+  const workflowId = 'Minimax+H3+bot+Pika6';
+  const prefix = 'voiceact';
+  const videoName = 'VoiceOverMV_口播';
+  const node = (id, kind, label, x, y, data = {}) => ({ id, type: kind, position: { x, y }, data: { kind, label, ...data } });
+  const seedNow = Number(String(Date.now()).slice(-9));
+
+  const nodes = [
+    node(`${prefix}-ref`, 'refimage', '👤 人物参考图（口播出镜的人）', -400, 60),
+    node(`${prefix}-vo`, 'voiceover', '🎙 口播稿（Breeze-TTS-2）', 0, 60, {
+      voiceId: 'f_warm', voiceSpeed: 'normal', voiceEmotion: 'calm',
+      voiceSeed: seedNow, voiceSeedLock: true,
+    }),
+    node(`${prefix}-stage`, 'sceneactstage', '🎬 场景画布（口播版）', 500, 60, {
+      workflowId,
+      audioStart: '0:00',
+      shotSeconds: 8,
+      shotCount: '',
+      megapixels: 0.6,
+      steps: 6,
+      aspect: '9:16 (Portrait Widescreen)',
+      baseSeed: seedNow,
+      styleOn: false,
+      styleId: 'cinema',
+      autoStitch: true,
+      title: '',
+      fade: 0.6,
+      outputName: videoName,
+      shots: [],
+    }),
+    node(`${prefix}-stitch`, 'stitch', '⑩ 拼接成片（可选）', 1040, 60, {
+      start: '0:00', title: '', fade: 0.6, outputName: `${videoName}_拼接`,
+    }),
+  ];
+  const edges = [
+    { id: `e-${prefix}-ref`, source: `${prefix}-ref`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#f9a8d4' } },
+    { id: `e-${prefix}-vo`, source: `${prefix}-vo`, sourceHandle: 'out', target: `${prefix}-stage`, targetHandle: 'in', animated: true, style: { stroke: '#a78bfa' } },
+    { id: `e-${prefix}-out`, source: `${prefix}-stage`, sourceHandle: 'out', target: `${prefix}-stitch`, targetHandle: 'in', animated: true, style: { stroke: '#f97316' } },
+  ];
+
+  return {
+    id: 'voiceover-canvas',
+    name: '🎙 口播画布 · 口播稿 → Breeze-TTS-2 → 数字人对口型',
+    note: '复制「场景×动作画布」，把 MP3 入口换成「🎙 口播稿」节点：多行文本框写稿 → 选音色（12 个预设，女/男可筛）+ 情绪 + 语速（慢/正常/快，映射进 instruction 自然语言描述）+ 固定 seed（可🎲重掷，勾选固定后同稿同声）→ 本地 Breeze-TTS-2 出 MP3，节点里直接试听。这条 MP3 自动挂成画布音频：场景画布按它的真实时长拆分镜，Pika6 6 步音频驱动数字人对口型把稿说完。场景×动作与视频风格开关沿用场景画布。产物前缀 voiceact，约 3 分钟/镜，配音首跑要加载模型约 1~2 分钟。',
+    workflowId,
+    nodes,
+    edges,
+    shots: [],
+    assets: { image: null, audio: null, lyrics: null },
+    params: {
+      width: 608, height: 1056, fps: 24, turbo: true, steps: 6,
+      seed: seedNow, useLyrics: false, burnSubs: false, duration: 0,
+      scene: '',
+    },
+    missing: [],
+  };
+}
 /** 旧入口兼容：外部保存的 /api/presets/story-bot 链接仍可用，落到 pi 版 */
 const storyBot = ({ workspace }) => ({
   ...storyBotCanvas({ workspace, variant: 'pi' }),
@@ -655,4 +715,4 @@ function motionTransfer({ workspace, workflowId = 'Minimax+H3+动作迁移' }) {
   };
 }
 
-module.exports = { botMvCanvas, botMvAuto, botDuo, botPika6, storyBotCanvas, storyPikaBot, storyPiBot, storyBot, sceneActCanvas, stageCanvas, motionTransfer, storyboardFlow, SHOTS };
+module.exports = { botMvCanvas, botMvAuto, botDuo, botPika6, storyBotCanvas, storyPikaBot, storyPiBot, storyBot, sceneActCanvas, voiceoverCanvas, stageCanvas, motionTransfer, storyboardFlow, SHOTS };
