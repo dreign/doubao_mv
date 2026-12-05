@@ -1714,7 +1714,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
   // 舞台画布：pi-H3 4 步链（4 步 DWD 适配器），故事概要不再是输入，每镜由「运镜 + 偶发舞蹈动作 + 偶发道具」拼成
   const storyWfId = storyChain === 'pika' ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot+piH3-DWD2';
-  const workflowId = String(nodeData?.workflowId || (stage ? 'Minimax+H3+bot+piH3-DWD4' : story ? storyWfId : (pika || sceneAct) ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot'));
+  const workflowId = String(nodeData?.workflowId || (stage ? 'Minimax+H3+bot+Pika6' : story ? storyWfId : (pika || sceneAct) ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot'));
   /** 产物前缀：两个故事画布、场景×动作画布、舞台画布分开，互不覆盖 */
   const storyPrefix = stage ? 'stagecanvas' : storyChain === 'pika' ? 'storypika' : storyChain === 'pi' ? 'storypi' : sceneAct ? 'sceneact' : 'storystage';
   /** story / sceneAct / stage 都走「每镜一段文字写进 {story}」的路径，只是文字来源不同 */
@@ -2240,7 +2240,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     p[roles.combine] = { filename_prefix: `${(story || sceneAct || stage) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}/S${shot.n}`, frame_rate: 24 };
     // Pika6 的 6 步写死在 ManualSigmas；pi-H3 的步数写死在 pi-Flow Scheduler + 对应的 DWD 适配器（2 步 / 4 步）。
     // 这些链都不要被画布上的「采样步数」覆盖，否则步数会被改错、进度估算也会失真。
-    if (roles.sched && !pika && !storyLike) p[roles.sched] = { steps: Math.max(1, Math.round(steps)) };
+    const chainIsPika = /Pika6/i.test(workflowId);
+    if (roles.sched && !pika && !storyLike && !chainIsPika) p[roles.sched] = { steps: Math.max(1, Math.round(steps)) };
     return p;
   };
 

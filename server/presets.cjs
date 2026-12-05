@@ -379,9 +379,9 @@ const storyPiBot = ({ workspace }) => storyBotCanvas({ workspace, variant: 'pi' 
 /** 舞台画布（由「故事 pi 画布」改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜、舞台动作，
  *  现场道具（观众荧光棒 / 舞台烟雾 / 冷焰火…）隔 2~3 镜才来一件。
  *  去掉故事概要（不再扩写故事），保留运镜与动作；图1＝人物、图2＝背景舞台（edges 顺序决定编号）。
- *  固定 pi-H3 4 步 DWD + Sage，产物前缀 stagecanvas。 */
+ *  固定 Pika6 Flex 6 步（默认链），产物前缀 stagecanvas。 */
 function stageCanvas({ workspace }) {
-  const workflowId = 'Minimax+H3+bot+piH3-DWD4';
+  const workflowId = 'Minimax+H3+bot+Pika6';
   const prefix = 'stagecanvas';
   const kind = 'stagecanvasstage';
   const label = '🎤 舞台画布';
@@ -402,7 +402,7 @@ function stageCanvas({ workspace }) {
       shotSeconds: 8,
       shotCount: '',
       megapixels: 0.92,
-      steps: 4,
+      steps: 6,
       aspect: '9:16 (Portrait Widescreen)',
       baseSeed,
       stageActsOn: true,

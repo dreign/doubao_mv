@@ -32,8 +32,16 @@ export type StageChain = {
 
 export const STAGE_CHAINS: StageChain[] = [
   {
+    id: 'Minimax+H3+bot+Pika6',
+    label: 'Pika6 Flex 6步（默认，口型最准）',
+    short: 'Pika6',
+    steps: 6,
+    factor: 0.79,
+    note: 'Pika Flex + 6 步 ManualSigmas，写实与口型最稳，6 步是这个 LoRA 的训练调度，不要再加步数',
+  },
+  {
     id: 'Minimax+H3+bot+piH3-DWD4',
-    label: 'pi-H3 4步 DWD + Sage（默认，画质最好）',
+    label: 'pi-H3 4步 DWD + Sage（画质优先）',
     short: 'pi 4步',
     steps: 4,
     factor: 1.45,
@@ -48,14 +56,6 @@ export const STAGE_CHAINS: StageChain[] = [
     note: '2 步 pi-Flow + 2-step DWD 适配器，约 4 步的 3/4 耗时，先看运镜和节奏',
   },
   {
-    id: 'Minimax+H3+bot+Pika6',
-    label: 'Pika6 Flex 6步（口型最准）',
-    short: 'Pika6',
-    steps: 6,
-    factor: 0.79,
-    note: 'Pika Flex fl2va + 6 步 ManualSigmas，口型贴合度最好，速度居中',
-  },
-  {
     id: 'Minimax+H3+bot',
     label: 'H3 原生 bot 4步（通用）',
     short: 'H3 4步',
@@ -66,7 +66,7 @@ export const STAGE_CHAINS: StageChain[] = [
 ];
 
 export function stageChain(id: string): StageChain {
-  return STAGE_CHAINS.find((c) => c.id === id) || STAGE_CHAINS[0];
+  return STAGE_CHAINS.find((c) => c.id === id) || STAGE_CHAINS[0]; // 默认链＝Pika6 6步
 }
 
 /** 单镜预估秒数（与节点内标定同一套公式，px 以 0.6MP 为基准）：
