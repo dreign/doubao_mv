@@ -9,6 +9,8 @@
  *  没有产品参考图时产品特写降级成全身/半身（模型不会凭空编一个能对上口播的产品）。
  */
 import type { Motion } from './motion';
+import { SCENE_TEMPLATES, scenesOf } from './scenact';
+import type { SceneTemplate } from './scenact';
 
 export type VoKind = 'half' | 'full' | 'product';
 
@@ -35,6 +37,24 @@ export const DEFAULT_VOICE_PROMPT =
   + 'One continuous take, a single locked shot with no cut and no scene change, '
   + 'the background stays the same room the whole time, clean frame with no subtitles, no logos, no overlay graphics. '
   + 'Photoreal cinematic, soft key light from the front, gentle falloff, subtle shallow depth of field.';
+
+/** 勾了「随机换背景」时的主模板（全英文）。
+ *  参考图是「只留人、贴纯灰底」的抠像图，所以灰底必须被明确宣布为占位、要被场景替换，
+ *  否则模型会顺着灰底画出一间灰房；同时要写明落地、透视、接触阴影，避免人像贴纸一样浮在场景里。 */
+export const DEFAULT_VOICE_PROMPT_SCENE =
+  'Reference image 1 is the only person in this shot: keep the exact same face shape, eyebrows, eyes, nose, lips and hairstyle, '
+  + 'the face clearly lit and turned toward the camera, never turning away and never replaced by another person. '
+  + 'The flat grey backdrop behind the person is only a placeholder and must be completely replaced by the location described below: '
+  + 'rebuild that whole location around the host, the person standing or seated inside it with correct scale, perspective and floor contact, '
+  + 'a soft contact shadow under the body, the location readable on both sides of the frame and behind the person, '
+  + 'no trace of the grey backdrop left anywhere in the frame. '
+  + 'The person is speaking directly to the camera as a host, lips moving in sync with the speech on the audio track, '
+  + 'natural blinking, small head nods and one or two restrained hand gestures. '
+  + '{story} '
+  + '{motion} '
+  + 'One continuous take, a single locked shot with no cut and no scene change; the location stays the same for the whole shot. '
+  + 'Clean frame with no subtitles, no logos, no overlay graphics. '
+  + 'Photoreal cinematic, key light motivated by the location itself, gentle falloff, subtle shallow depth of field.';
 
 export const DEFAULT_VOICE_PROMPT_PRODUCT =
   'Reference image 2 is the product in this shot: keep its exact shape, colour, label text and material. '
@@ -80,6 +100,51 @@ function mulberry32(a: number) {
   };
 }
 
+/** 口播画布「随机换背景」用的一条场景（只取场景模板，不搭动作） */
+export interface VoScene {
+  id: string;
+  name: string;
+  text: string;
+  en: string;
+  cat: string;
+}
+
+/**
+ * 排 n 镜的背景：从 180 条场景里按**时间种子**洗牌逐镜发。
+ *
+ * 规则与场景×动作画布同口径：一轮以内每个场景只用一次；相邻两镜不撞同一场景；
+ * 池子用完才回环（重新洗牌，并且保证新一轮第一镜不与上一镜重复）。
+ * 传 cat 就只在这一类里抽（界面上的子类），不传＝全池 180 条。
+ */
+export function planVoiceScenes(n: number, seed: number, cat?: string): VoScene[] {
+  const count = Math.max(0, Math.floor(n) || 0);
+  const pool: SceneTemplate[] = cat ? scenesOf(cat) : SCENE_TEMPLATES;
+  if (!count || !pool.length) return [];
+  const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0);
+  const out: VoScene[] = [];
+  let prev = '';
+  let round = 0;
+  while (out.length < count && round < 60) {
+    const deck = pool.slice();
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    // 新一轮如果第一项和上一镜撞了，和后面换一下
+    if (deck.length > 1 && deck[0].id === prev) [deck[0], deck[1]] = [deck[1], deck[0]];
+    for (const s of deck) {
+      if (out.length >= count) break;
+      out.push({ id: s.id, name: s.name, text: s.text, en: s.en, cat: s.cat });
+      prev = s.id;
+    }
+    round += 1;
+  }
+  return out;
+}
+
+/** 场景前缀（写进 {story} 的那一句，全英文） */
+export const voSceneEn = (s?: VoScene | null) => (s ? `Setting: ${s.en}.` : '');
+
 export interface VoShotPlan {
   kind: VoKind;
   cn: string;
@@ -110,14 +175,14 @@ function motionFor(kind: VoKind, rand: () => number, n: number): Motion {
   };
 }
 
-function enFor(kind: VoKind): string {
+function enFor(kind: VoKind, sceneOn = false): string {
   if (kind === 'product') {
     return 'The shot cuts to a product insert: the product sits on a clean surface, the host hands enter and turn it so the label reads toward the camera, '
       + 'the host keeps talking off-screen, no face and no eyes in this frame.';
   }
   if (kind === 'full') {
-    return 'The camera pulls back to the whole body: the host stands in the same room, weight on one leg, one hand moving with the sentence while the other stays at the waist, '
-      + 'clothes and shoes fully visible, the room readable behind.';
+    return `The camera pulls back to the whole body: the host stands ${sceneOn ? 'inside this location' : 'in the same room'}, weight on one leg, one hand moving with the sentence while the other stays at the waist, `
+      + `clothes and shoes fully visible, ${sceneOn ? 'the location fully readable behind and on both sides' : 'the room readable behind'}.`;
   }
   return 'The camera stays on a medium close-up of the host speaking: shoulders and chest in frame, eyes on the lens, '
     + 'small nods on stressed words, one hand rising into the lower part of the frame for emphasis.';
@@ -128,9 +193,26 @@ export function voiceMotionFor(kind: VoKind, seed: number): Motion {
   return motionFor(kind, mulberry32(seed >>> 0), (seed >>> 0) % 7 + 1);
 }
 
-/** n 镜的口播镜头表：第 1 镜必半身，前 3 镜尽量不重样，之后加权轮换 */
-export function planVoiceShots(n: number, seed: number, hasProduct: boolean): VoShotPlan[] {
+/** 镜头类型模式：auto＝三档加权随机（默认）；half/full/product＝整条统一一种景别 */
+export type VoKindMode = 'auto' | VoKind;
+
+/** n 镜的口播镜头表：auto 时第 1 镜必半身、前 3 镜尽量不重样、之后加权轮换；
+ *  选了固定档位就整条统一（产品特写但没接产品图时降级成半身）。
+ *  sceneOn=true 时（随机换背景）全身镜的措辞改成「在这个场景里」而不是「在同一个房间」。 */
+export function planVoiceShots(n: number, seed: number, hasProduct: boolean, sceneOn = false, mode: VoKindMode = 'auto'): VoShotPlan[] {
   const rand = mulberry32(seed >>> 0);
+
+  if (mode !== 'auto') {
+    const forced: VoKind = mode === 'product' && !hasProduct ? 'half' : mode;
+    const fixed: VoKind[] = Array.from({ length: n }, () => forced);
+    return fixed.map((kind, i) => ({
+      kind,
+      cn: VO_KIND_CN[kind],
+      en: enFor(kind, sceneOn),
+      motion: motionFor(kind, rand, i + 1),
+    }));
+  }
+
   const types: VoKind[] = hasProduct ? ['half', 'full', 'product'] : ['half', 'full'];
   const pool: VoKind[] = hasProduct ? ['half', 'half', 'full', 'product'] : ['half', 'half', 'half', 'full'];
 
@@ -154,7 +236,7 @@ export function planVoiceShots(n: number, seed: number, hasProduct: boolean): Vo
   return kinds.map((kind, i) => ({
     kind,
     cn: VO_KIND_CN[kind],
-    en: enFor(kind),
+    en: enFor(kind, sceneOn),
     motion: motionFor(kind, rand, i + 1),
   }));
 }

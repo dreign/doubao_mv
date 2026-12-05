@@ -14,7 +14,7 @@ const require_ = createRequire(import.meta.url);
 const wfLib = require_('./workflow_lib.cjs');
 const presets = require_('./presets.cjs');
 const { stitch } = require_('./stitch.cjs');
-const { compositeStage } = require_('./stage_composite.cjs');
+const { compositeStage, cutoutOnGray } = require_('./stage_composite.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -185,6 +185,19 @@ async function api(req, res, url) {
       const r = await compositeStage({
         person: b.person, bg: b.bg,
         width: Number(b.width) || 1280, height: Number(b.height) || 720,
+        outputsDir: OUTPUTS,
+      });
+      return ok(res, r);
+    } catch (e) { return fail(res, e.message); }
+  }
+
+  // 口播画布「随机换背景」：只抠人物、贴纯灰底（去掉原图背景，场景交给提示词）
+  if (p === '/api/stage/cutout' && req.method === 'POST') {
+    const b = await readBody(req);
+    try {
+      const r = await cutoutOnGray({
+        person: b.person,
+        width: Number(b.width) || 608, height: Number(b.height) || 1056,
         outputsDir: OUTPUTS,
       });
       return ok(res, r);

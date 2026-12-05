@@ -343,7 +343,7 @@ function Canvas() {
             {presetBusy ? '载入中…' : '🎬 场景×动作画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('voiceover-canvas')} disabled={presetBusy}
-            title="载户口播画布：🎙 口播稿多行（去掉 MP3 入口）→ Breeze-TTS-2 音色库（女/男 12 音色）+ 情绪 + 语速 + 固定 seed → 生成可试听 MP3 → 自动挂成画布音频 → 口播镜头按它拆分镜：人物对着镜头说话，只在 中景半身 / 全景全身 / 产品特写 三档切换（已去掉场景×动作）">
+            title="载户口播画布：🎙 口播稿多行（去掉 MP3 入口）→ Breeze-TTS-2 音色库（13 音色，含带货女声）+ 情绪 + 语速 + 固定 seed → 生成可试听 MP3 → 自动挂成画布音频 → 口播镜头按它拆分镜：人物对着镜头说话，镜头类型可单选 中景半身 / 全景全身 / 产品特写 / 随机三档；可勾「随机换背景」只留人物、逐镜换场景（已去掉场景×动作）">
             {presetBusy ? '载入中…' : '🎙 口播画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('stage-canvas')} disabled={presetBusy}

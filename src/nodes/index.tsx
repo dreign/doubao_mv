@@ -31,8 +31,8 @@ import {
   type VoiceGender, type VoiceSpeed, type VoiceEmotion,
 } from '../tts';
 import {
-  planVoiceShots, voiceMotionFor, DEFAULT_VOICE_PROMPT, DEFAULT_VOICE_PROMPT_PRODUCT,
-  VO_KIND_CN, VO_KIND_TIP, type VoKind,
+  planVoiceShots, voiceMotionFor, DEFAULT_VOICE_PROMPT, DEFAULT_VOICE_PROMPT_PRODUCT, DEFAULT_VOICE_PROMPT_SCENE,
+  planVoiceScenes, voSceneEn, VO_KIND_CN, type VoKind, type VoKindMode, type VoScene,
 } from '../voiceover';
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
@@ -1863,6 +1863,10 @@ type BotShot = {
   person?: 1 | 2;
   /** 口播画布：本镜镜头类型（中景半身 / 全景全身 / 产品特写）。产品特写才喂产品参考图 */
   voKind?: VoKind;
+  /** 口播画布「随机换背景」：本镜抽到的场景（时间种子决定，可整批重抽） */
+  voSceneId?: string;
+  voSceneName?: string;
+  voSceneEn?: string;
   /** 本镜绑定的人物参考图：拆镜时从画布素材自动快照，可逐镜手动更换；空＝运行时回退到画布当前素材 */
   refImage?: string;
   refImageName?: string;
@@ -2010,6 +2014,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 视频风格：styleOn 勾上才生效；styleId='auto' 走时间戳随机（前三镜不重样），其余为指定风格 */
   const [styleOn, setStyleOn] = useState(nodeData?.styleOn === true);
   const [styleId, setStyleId] = useState(String(nodeData?.styleId || 'cinema'));
+  /** 口播画布「随机换背景」：勾上＝只用人物（抠像贴灰底），每镜按时间因子换一个场景；
+   *  voBgCat 为空＝180 条全池随机，否则只在该子类里随机 */
+  const [voBgOn, setVoBgOn] = useState(nodeData?.voBgOn === true);
+  const [voBgCat, setVoBgCat] = useState<string>(String(nodeData?.voBgCat || ''));
+  /** 镜头类型单选：auto＝三档加权随机（默认）；half/full/product＝整条统一一种景别 */
+  const [voKindMode, setVoKindMode] = useState<VoKindMode>(
+    (['auto', 'half', 'full', 'product'] as string[]).includes(String(nodeData?.voKindMode))
+      ? (String(nodeData?.voKindMode) as VoKindMode) : 'auto');
+  /** 抠像结果缓存：同一个人 + 同画幅只抠一次（服务端还按文件哈希缓存了一层） */
+  const [voCutout, setVoCutout] = useState(String(nodeData?.voCutout || ''));
+  const [voCutoutSrc, setVoCutoutSrc] = useState(String(nodeData?.voCutoutSrc || ''));
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
@@ -2210,7 +2225,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
     const stageBeats = stage ? planStageBeats(n, planSeed, STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
     // 口播画布：中景半身 / 全景全身 / 产品特写 三档轮换，第 1 镜必半身
-    const voPlans = voice ? planVoiceShots(n, planSeed, !!prodRef) : [];
+    const voPlans = voice ? planVoiceShots(n, planSeed, !!prodRef, voBgOn, voKindMode) : [];
+    // 口播画布「随机换背景」：按时间种子逐镜发一条场景（相邻不撞，池子用完才回环）
+    const voScenePlans: VoScene[] = voice && voBgOn ? planVoiceScenes(n, planSeed, voBgCat || undefined) : [];
     // 视频风格：拆镜这一刻按时间种子排一套（随机模式下前三镜保证三种不同风格）
     const styles = ((sceneAct || stage || voice) && styleOn)
       ? planVideoStyles(n, (planSeed ^ 0x5bf03635) >>> 0, styleId === 'auto' ? '' : styleId)
@@ -2225,17 +2242,26 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const act = stageBeats[i]?.act || undefined;
       const prop: StageProp | null = stageBeats[i]?.prop || null;
       const vo = voPlans[i];
+      const voScene = voScenePlans[i];
       const m = voice ? (vo?.motion || motions[i]) : sceneAct ? sceneMotion(motions[i], pair?.sceneId) : motions[i];
       // 双人版：镜1图1、镜2图2、镜3图1…依次交替，随后每镜可手动改
       const person: 1 | 2 = duo ? (i % 2 === 0 ? 1 : 2) : 1;
-      const beatText = voice ? (vo?.en || '') : story ? (beats[i]?.text || '') : stage ? stageBeatEn(act, prop) : pair ? pair.text : '';
-      const tplUse = voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT : tpl;
+      // 口播画布：场景句写进 {story} 的最前面（英文，H3 会把中文当台词念）。
+      // 产品特写镜不吃场景：它只认图2 的产品 + 干净台面，塞场景会把标签糊掉、也没必要（实测提示词会打架）
+      const scenePart = voice && vo?.kind !== 'product' ? voSceneEn(voScene) : '';
+      const beatText = voice
+        ? `${scenePart}${scenePart ? ' ' : ''}${vo?.en || ''}`
+        : story ? (beats[i]?.text || '') : stage ? stageBeatEn(act, prop) : pair ? pair.text : '';
+      // 产品特写用产品模板；勾了随机换背景时把默认「同一间房」模板换成「灰底替换成场景」模板（手改过的模板不动）
+      const tplUse = voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
+        : (voice && voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE
+          : tpl;
       const rawPrompt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, beatText)
         : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene);
       const st = styles[i];
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : m.label}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : m.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
         prompt: st ? applyStyle(rawPrompt, st.id) : rawPrompt,
         motion: m.text,
@@ -2245,6 +2271,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         person,
         story: beatText,
         ...(voice && vo ? { voKind: vo.kind } : {}),
+        ...(voice && voScene && vo?.kind !== 'product'
+          ? { voSceneId: voScene.id, voSceneName: voScene.name, voSceneEn: voScene.en }
+          : {}),
         ...(st ? { videoStyleId: st.id, videoStyleName: st.cn } : {}),
         ...(pair
           ? { sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName }
@@ -2267,6 +2296,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       shots: list, result: null, audioStart: start, shotSeconds: perSec, shotCount: count, useSeconds: useSec,
       megapixels: mp, steps, aspect, baseSeed: planSeed, prompt: tpl, autoStitch, title, fade, outputName,
       motionStyle, motionEnergy, scene, synopsis, retry,
+      ...(voice ? { voBgOn, voBgCat, voKindMode } : {}),
     });
     // 拆分后节点会突然变高，重新取景一次，否则底部按钮会被视口裁掉
     window.setTimeout(() => fitView({ padding: 0.1, duration: 450 }), 260);
@@ -2357,24 +2387,81 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     persist({ shots: next });
   };
 
-  /** 口播画布：重抽「三档镜头」排布（区间/种子不动，只换每镜是什么镜头），并顺手换一组机位 */
+  /** 口播画布：重抽「三档镜头」排布（区间/种子不动，只换每镜是什么镜头），并顺手换一组机位。
+   *  勾了随机换背景时连场景一起重抽，保证新镜头类型配新场景，不会出现「产品特写却挂着场景名」。 */
   const rerollVoKinds = () => {
     if (!voice || !shots.length) return;
-    const plan = planVoiceShots(shots.length, freshSeed(), !!prodRef);
+    const seed = freshSeed();
+    const plan = planVoiceShots(shots.length, seed, !!prodRef, voBgOn, voKindMode);
+    const scenes = voBgOn ? planVoiceScenes(shots.length, seed, voBgCat || undefined) : [];
     const next = shots.map((s, i) => {
+      // 产品特写镜不挂场景（只认图2 的产品 + 干净台面）
+      if (s.voKind === 'product') return s;
       const v = plan[i];
-      const tplUse = v.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT : tpl;
+      const isProd = v.kind === 'product';
+      const sc = isProd ? undefined : scenes[i];
+      const scenePart = voSceneEn(sc);
+      const story = `${scenePart}${scenePart ? ' ' : ''}${v.en}`;
+      const tplUse = v.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
+        : (voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE : tpl;
       return {
         ...s,
         voKind: v.kind,
-        story: v.en,
+        voSceneId: sc?.id, voSceneName: sc?.name, voSceneEn: sc?.en,
+        story,
         motion: v.motion.text, motionLabel: v.motion.label,
-        label: `镜${s.n} · ${v.cn}${s.videoStyleName ? ` · ${s.videoStyleName}` : ''}`,
-        prompt: applyStyle(fillSceneActPrompt(tplUse, v.motion, v.en), s.videoStyleId || ''),
+        label: `镜${s.n} · ${v.cn}${sc ? ` · ${sc.name}` : ''}${s.videoStyleName ? ` · ${s.videoStyleName}` : ''}`,
+        prompt: applyStyle(fillSceneActPrompt(tplUse, v.motion, story), s.videoStyleId || ''),
         status: 'idle' as BotShotStatus, url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
       };
     });
     setShots(next); persist({ shots: next });
+  };
+
+  /** 口播画布「随机换背景」：只换背景，镜头类型 / 区间 / 种子 / 机位都不动。
+   *  提示词里定位旧的 Setting 句原地替换；找不到（被手改过）就按模板整段重拼。 */
+  const rerollVoBg = () => {
+    if (!voice || !voBgOn || !shots.length) return;
+    const scenes = planVoiceScenes(shots.length, freshSeed(), voBgCat || undefined);
+    const next = shots.map((s, i) => {
+      const sc = scenes[i];
+      if (!sc) return s;
+      const oldEn = s.voSceneEn || '';
+      const story = oldEn && (s.story || '').includes(oldEn)
+        ? (s.story || '').replace(oldEn, sc.en)
+        : `${voSceneEn(sc)} ${s.story || ''}`.trim();
+      const tplUse = s.voKind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
+        : (tpl === DEFAULT_VOICE_PROMPT ? DEFAULT_VOICE_PROMPT_SCENE : tpl);
+      const prompt = oldEn && s.prompt.includes(oldEn)
+        ? s.prompt.replace(oldEn, sc.en)
+        : applyStyle(fillSceneActPrompt(tplUse, motionOf(s), story), s.videoStyleId || '');
+      return {
+        ...s,
+        voSceneId: sc.id, voSceneName: sc.name, voSceneEn: sc.en,
+        story,
+        label: `镜${s.n} · ${VO_KIND_CN[(s.voKind || 'half') as VoKind]} · ${sc.name}${s.videoStyleName ? ` · ${s.videoStyleName}` : ''}`,
+        prompt,
+        status: 'idle' as BotShotStatus, url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
+      };
+    });
+    setShots(next); persist({ shots: next });
+  };
+
+  /** 口播画布「随机换背景」：人物先抠像贴纯灰底（同一张图只抠一次），
+   *  这样原图的房间/餐桌不会带进每一镜，场景完全由提示词重建。抠失败就退回原图并提示。 */
+  const ensureCutout = async (src: string): Promise<string> => {
+    if (!src) return src;
+    if (voCutout && voCutoutSrc === src) return voCutout;
+    try {
+      const r = await api.cutoutPerson({ person: src, width: params.width, height: params.height });
+      setVoCutout(r.path);
+      setVoCutoutSrc(src);
+      persist({ voCutout: r.path, voCutoutSrc: src });
+      return r.path;
+    } catch (e: any) {
+      setNotice(`抠像没成功（${e?.message || '未知原因'}），这一镜先用原图生成`);
+      return src;
+    }
   };
 
   /** 场景×动作版：用某一镜已存的运镜拼一个 Motion，供重拼提示词用（没存就退回空运镜） */
@@ -2669,9 +2756,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 这样「先拆镜、后传素材」的旧画布也不会突然跑不了。
       const shotImage1 = shot.refImage || ref1;
       const shotImage2 = shot.refImage2 || ref2;
-      const mainImage = duo
+      let mainImage = duo
         ? (shot.person === 2 ? shotImage2 : shotImage1)
         : ((pika || storyLike) ? shotImage1 : (shot.refImage || assets.image!.path));
+      // 口播画布「随机换背景」：主参考图换成「只留人、灰底」的抠像图，原图背景彻底不进模型
+      if (voice && voBgOn && mainImage) mainImage = await ensureCutout(mainImage);
       const extraImage = duo ? null
         : voice ? (shot.voKind === 'product' ? ((shot.refImage2 || prodRef) || null) : null)
         : ((shot.refImage2 || refImage2) || null);
@@ -2912,7 +3001,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       <Handle type="source" position={Position.Right} id="out" />
 
       <div className="muted tiny-text" style={{ marginBottom: 6 }}>
-        {voice ? `口播镜头：参考图里的人对着镜头说话，镜头只在 中景半身 / 全景全身 / 产品特写 三档间切换（第1镜必半身，相邻不撞）→ 逐镜跑（Pika6 6步 音频驱动口型）`
+        {voice ? `口播镜头：参考图里的人对着镜头说话 —— 勾「随机换背景」就只留人、每镜换一个场景；镜头类型可单选（中景半身 / 全景全身 / 产品特写 / 随机三档轮换）→ 逐镜跑（Pika6 6步 音频驱动口型）`
           : stage ? `人物（图1）+ 舞台背景（图2）→ 每镜排演唱会运镜，舞蹈动作与现场道具勾选后隔 2~3 镜随机入境 → 逐镜生成（${stageChain(workflowId).short}）`
           : sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景（${SCENE_CATEGORIES.length} 类）× ${ACTION_TEMPLATES.length} 个有脸动作（${ACTION_CATEGORIES.length} 类）随机配对，可只在一类里随机 → 人物照参考图的脸演（Pika6 6步）`
           : story ? `写一段故事概要 → 拆镜时自动润色改写到每一镜 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}）`
@@ -2988,17 +3077,58 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       </div>
 
       {voice ? (
+        <>
         <div className="bot-speeds">
           <span className="muted tiny-text">镜头类型</span>
-          {(['half', 'full', 'product'] as VoKind[]).map((k) => (
-            <span key={k} className="bot-chip on" title={VO_KIND_TIP[k]}
-              style={{ opacity: k === 'product' && !prodRef ? 0.5 : 1 }}>
-              {VO_KIND_CN[k]}{k === 'product' && !prodRef ? '（无产品图）' : ''}
-            </span>
+          {([
+            { k: 'half', cn: '中景半身', tip: '整条口播都用中景半身：胸口以上，脸和口型占主体，口播主镜' },
+            { k: 'full', cn: '全景全身', tip: '整条口播都用全景全身：全身入画，交代人、服装和场地' },
+            { k: 'product', cn: '产品特写', tip: '整条都用产品特写：只拍手与产品图2、脸出画（没接产品图会降级成半身）' },
+            { k: 'auto', cn: '🎲 随机', tip: '按时间因子在三档间轮换：第1镜必半身、前3镜尽量不重样、之后 50/25/25 加权且相邻不撞' },
+          ] as { k: VoKindMode; cn: string; tip: string }[]).map((q) => (
+            <button key={q.k} title={q.tip}
+              className={`bot-chip${voKindMode === q.k ? ' on' : ''}`}
+              style={{ opacity: q.k === 'product' && !prodRef ? 0.55 : 1 }}
+              onClick={() => { setVoKindMode(q.k); persist({ voKindMode: q.k }); }}>
+              {q.cn}{q.k === 'product' && !prodRef ? '（无产品图）' : ''}
+            </button>
           ))}
-          <button className="btn tiny" disabled={!shots.length} onClick={rerollVoKinds}
-            title="按时间戳重抽这一批的镜头类型（第1镜仍是半身），区间与种子不动">🎲 重抽三档</button>
+          {voKindMode === 'auto' && (
+            <button className="btn tiny" disabled={!shots.length} onClick={rerollVoKinds}
+              title="按时间戳重抽这一批的镜头类型（第1镜仍是半身），区间与种子不动">🎲 重抽三档</button>
+          )}
         </div>
+        <div className="bot-speeds" style={{ flexWrap: 'wrap' }}>
+          <label className="bot-chip" title="勾上＝只留人物：先抠像贴纯灰底，原图的房间/餐桌不进模型；每一镜按时间因子换一个场景，相邻不撞"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
+              background: voBgOn ? 'rgba(192,132,252,.18)' : undefined, borderColor: voBgOn ? '#c084fc' : undefined }}>
+            <input type="checkbox" checked={voBgOn}
+              onChange={(e) => { const on = e.target.checked; setVoBgOn(on); persist({ voBgOn: on }); }} />
+            🎬 随机换背景
+          </label>
+          {voBgOn && (
+            <>
+              <button className={`bot-chip${!voBgCat ? ' on' : ''}`} title="180 条场景全池随机"
+                onClick={() => { setVoBgCat(''); persist({ voBgCat: '' }); }}>🌐 全部 {countScenes()}</button>
+              {SCENE_CATEGORIES.map((c) => (
+                <button key={c.id} title={c.tip} className={`bot-chip${voBgCat === c.id ? ' on' : ''}`}
+                  onClick={() => { setVoBgCat(c.id); persist({ voBgCat: c.id }); }}>
+                  {c.emoji} {c.name} {countScenes(c.id)}
+                </button>
+              ))}
+              <button className="btn tiny" disabled={!shots.length} onClick={rerollVoBg}
+                title="只换背景：镜头类型、区间、种子、机位都不动，按时间戳重抽一批场景">🎲 重抽背景</button>
+            </>
+          )}
+        </div>
+        {voBgOn && (
+          <div className="muted tiny-text mt4">
+            人物会先抠像、贴纯灰底再生成：原图的房间与桌面不会带进来，场景按提示词重建（每镜一个，相邻不撞）。
+            {voCutout ? ' 抠像已就绪，换人物图会自动重抠。' : ' 第一次点生成会先抠一次像（几十秒）。'}
+            {' '}产品特写镜仍只看图2 的产品，不吃场景。
+          </div>
+        )}
+        </>
       ) : (
       <>
       <div className="bot-speeds">
@@ -3090,6 +3220,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             {stage && (stageBgMode === 'wangyue'
               ? ' · 背景＝望月仙境（逐镜随机，不吃图2）'
               : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
+            {voice && voBgOn && (voCutout
+              ? ' · 随机换背景已开启（人物已抠像，原图背景不进画面）'
+              : ' · 随机换背景已开启：第一次生成会先抠像')}
           </div>
         </>
       ) : duo ? (

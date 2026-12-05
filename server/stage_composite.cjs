@@ -119,4 +119,45 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
   return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: false };
 }
 
-module.exports = { compositeStage };
+/**
+ * 只抠人物、贴到纯灰底上（口播画布「随机换背景」用）。
+ *
+ * 为什么要垫一层灰底而不是直接给透明 PNG：
+ *  1. LoadImage → VAE 拿到的其实是 RGB，透明区会被当成黑块，模型很容易顺着黑块画出一间黑房；
+ *  2. 纯灰是「无场景信息」的中性底，提示词里的场景描述才不会被参考图里的墙、桌、灯带跑；
+ *  3. 灰底也让景别判断稳定（半身/全身都只有人，没有原图构图在拉镜头）。
+ * 产物按人物图 + 画幅哈希缓存，同一个人只抠一次。
+ * @returns {Promise<{path:string,url:string,cached:boolean}>}
+ */
+async function cutoutOnGray({ person, width, height, outputsDir, mediaBase = '/media/outputs', gray = '0x6e6e6e' }) {
+  if (!person) throw new Error('缺少人物图');
+  if (!fs.existsSync(person)) throw new Error('人物图文件不存在');
+  const W = Math.max(256, Math.round(Number(width) || 608));
+  const H = Math.max(256, Math.round(Number(height) || 1056));
+  const tag = cacheTag([person], W, H);
+  const name = `vocut_${tag}.png`;
+  const outPath = path.join(outputsDir, name);
+  if (fs.existsSync(outPath)) return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: true };
+
+  fs.mkdirSync(outputsDir, { recursive: true });
+  fs.mkdirSync(COMFY_INPUT, { recursive: true });
+  const pName = `mvc_${tag}_p${path.extname(person) || '.png'}`;
+  fs.copyFileSync(person, path.join(COMFY_INPUT, pName));
+
+  const cut = await cutout(pName, `${tag}_g`);
+  if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
+
+  const fgH = Math.round(H * 0.94);
+  const filter =
+    `color=c=${gray}:s=${W}x${H}[bgd];`
+    + `[0:v]scale=-1:${fgH}:force_original_aspect_ratio=decrease[fg];`
+    + `[bgd][fg]overlay=(W-w)/2:H-h:format=auto,format=rgb24`;
+  execFileSync(FFMPEG, ['-y', '-i', cut, '-filter_complex', filter, '-frames:v', '1', outPath], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    timeout: 90 * 1000,
+  });
+  if (!fs.existsSync(outPath)) throw new Error('ffmpeg 灰底合成失败');
+  return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: false };
+}
+
+module.exports = { compositeStage, cutoutOnGray };

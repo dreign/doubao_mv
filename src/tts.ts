@@ -28,6 +28,11 @@ export const VOICES: VoicePreset[] = [
   { id: 'f_anchor', name: '新闻播报女声', gender: 'female', desc: '标准普通话新闻播报女声，字正腔圆，节奏均匀有力', tag: '播报' },
   { id: 'f_husky', name: '慵懒沙哑女声', gender: 'female', desc: '略带沙哑的慵懒女声，气息松弛，语气随性', tag: '氛围' },
   { id: 'f_cute', name: '甜糯娃娃音', gender: 'female', desc: '甜糯的少女娃娃音，语调软，句尾带轻微撒娇感', tag: '可爱' },
+  {
+    id: 'f_sell', name: '活力带货女声', gender: 'female',
+    desc: '二十多岁的年轻女声，明亮有穿透力，语速偏快，重音干脆、尾音上扬，带直播带货的推介感和一点催促感，情绪饱满但不油腻，吐字清楚',
+    tag: '带货',
+  },
   { id: 'm_deep', name: '低沉磁性男声', gender: 'male', desc: '低沉磁性的成年男声，胸腔共鸣强，语速沉稳', tag: '质感' },
   { id: 'm_young', name: '少年清朗音', gender: 'male', desc: '清朗的少年男声，音色干净明亮，语气轻快', tag: '少年' },
   { id: 'm_anchor', name: '稳重播音男声', gender: 'male', desc: '稳重厚实的播音男声，字正腔圆，权威感强', tag: '播报' },

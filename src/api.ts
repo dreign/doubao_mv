@@ -89,6 +89,12 @@ export const api = {
       method: 'POST', body: JSON.stringify(payload),
     }),
 
+  /** 口播画布：只抠人物贴纯灰底（去掉原图背景，场景交给提示词随机） */
+  cutoutPerson: (payload: { person: string; width: number; height: number }) =>
+    request<{ path: string; url: string; cached: boolean }>('/api/stage/cutout', {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+
   workflowRun: (id: string) => request<WorkflowRun>(`/api/workflows/run/${encodeURIComponent(id)}`),
 
   /** 某个工作流的全部可编辑节点参数（可视化表单数据源） */
