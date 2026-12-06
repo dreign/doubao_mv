@@ -83,9 +83,15 @@ export const api = {
     refImageSize?: 'match' | 'max';
   }) => request<{ runId: string }>('/api/workflows/run', { method: 'POST', body: JSON.stringify(payload) }),
 
-  /** 舞台画布：把人物合成进背景图，返回合成图路径（同一套素材服务端有缓存） */
-  stageComposite: (payload: { person: string; bg: string; width: number; height: number }) =>
+  /** 舞台画布：把人物合成进背景图，返回合成图路径（同一套素材服务端有缓存）；fgScale=人物占画面高度比例 */
+  stageComposite: (payload: { person: string; bg: string; width: number; height: number; fgScale?: number }) =>
     request<{ path: string; url: string; cached: boolean }>('/api/stage/composite', {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+
+  /** 舞台画布「巨物仙境」：按组件描述生一张空背景图（服务端有缓存） */
+  stageBackdrop: (payload: { prompt: string; negative?: string; seed: number; width: number; height: number }) =>
+    request<{ path: string; url: string; cached: boolean; file: string }>('/api/stage/backdrop', {
       method: 'POST', body: JSON.stringify(payload),
     }),
 

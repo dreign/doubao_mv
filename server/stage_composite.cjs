@@ -85,14 +85,16 @@ async function cutout(personName, tag) {
  * 合成一帧「人物站在背景舞台」的图。
  * @returns {Promise<{path:string,url:string,cached:boolean}>}
  */
-async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs' }) {
+async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale }) {
   if (!person || !bg) throw new Error('缺少人物图或背景图');
   if (!fs.existsSync(person)) throw new Error('人物图文件不存在');
   if (!fs.existsSync(bg)) throw new Error('背景图文件不存在');
 
   const W = Math.max(256, Math.round(Number(width) || 1280));
   const H = Math.max(256, Math.round(Number(height) || 720));
-  const tag = cacheTag([person, bg], W, H);
+  // 人物占画面高度的比例：舞台默认 0.9（演唱要看清脸）；巨物仙境给 0.7（人小、巨物大，才有压迫感）
+  const SCALE = Math.min(0.95, Math.max(0.4, Number(fgScale) || 0.9));
+  const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}`;
   const name = `stage_base_${tag}.png`;
   const outPath = path.join(outputsDir, name);
   if (fs.existsSync(outPath)) return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: true };
@@ -105,7 +107,7 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
   const cut = await cutout(pName, tag);
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
-  const fgH = Math.round(H * 0.9);
+  const fgH = Math.round(H * SCALE);
   const yOff = Math.round(H * 0.01);
   const filter =
     `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}[bgd];`

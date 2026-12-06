@@ -15,6 +15,7 @@ const wfLib = require_('./workflow_lib.cjs');
 const presets = require_('./presets.cjs');
 const { stitch } = require_('./stitch.cjs');
 const { compositeStage, cutoutOnGray } = require_('./stage_composite.cjs');
+const { generateBackdrop } = require_('./backdrop.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -185,6 +186,21 @@ async function api(req, res, url) {
       const r = await compositeStage({
         person: b.person, bg: b.bg,
         width: Number(b.width) || 1280, height: Number(b.height) || 720,
+        fgScale: b.fgScale,
+        outputsDir: OUTPUTS,
+      });
+      return ok(res, r);
+    } catch (e) { return fail(res, e.message); }
+  }
+
+  // 舞台画布「巨物仙境」：先按组件描述生一张空背景图（Qwen2.1-Turbo），再把人物合成进去
+  if (p === '/api/stage/backdrop' && req.method === 'POST') {
+    const b = await readBody(req);
+    try {
+      const r = await generateBackdrop({
+        prompt: b.prompt, negative: b.negative,
+        width: Number(b.width) || 768, height: Number(b.height) || 1344,
+        seed: Number(b.seed) || 1,
         outputsDir: OUTPUTS,
       });
       return ok(res, r);

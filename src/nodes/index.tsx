@@ -28,6 +28,9 @@ import {
   DEFAULT_STAGE_PROMPT_WANGYUE, buildWangyueSceneAvoid, WANGYUE_SCENES,
 } from '../wangyue';
 import {
+  DEFAULT_STAGE_PROMPT_JUWU, buildJuwuSceneAvoid, JUWU_SCENES, JUWU_NEGATIVE,
+} from '../juwu';
+import {
   speak, VOICES, SPEEDS, EMOTIONS, DEFAULT_VO_TEXT, buildInstruction, freshVoiceSeed,
   type VoiceGender, type VoiceSpeed, type VoiceEmotion,
 } from '../tts';
@@ -1885,6 +1888,13 @@ type BotShot = {
   wkSceneId?: string;
   wkSceneName?: string;
   wkSceneText?: string;
+  /** 舞台画布「巨物仙境」：本镜拼出的元素组件场景 / 生成出来的空背景图 / 人物合成图 */
+  jwSceneId?: string;
+  jwSceneName?: string;
+  jwSceneText?: string;
+  jwuBg?: string;
+  jwuBase?: string;
+  jwuBaseSrc?: string;
   /** 视频风格（场景×动作 / 舞台画布）：本镜锁定的风格 id 与中文名 */
   videoStyleId?: string;
   videoStyleName?: string;
@@ -2011,8 +2021,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
   // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
   const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
-  /** 背景来源：ref＝用「🎨 背景参考图」强绑定（合成首帧）；wangyue＝望月仙境三条场景线逐镜随机 */
-  const [stageBgMode, setStageBgMode] = useState<'ref' | 'wangyue'>(nodeData?.stageBgMode === 'wangyue' ? 'wangyue' : 'ref');
+  /** 背景来源：ref＝用「🎨 背景参考图」强绑定（合成首帧）；wangyue＝望月仙境三条场景线逐镜随机；
+   *  juwu＝巨物仙境六条线：逐镜按时间因子把元素组件拼成一张空背景图，再把人物合成进去 */
+  const [stageBgMode, setStageBgMode] = useState<'ref' | 'wangyue' | 'juwu'>(
+    nodeData?.stageBgMode === 'wangyue' ? 'wangyue'
+      : nodeData?.stageBgMode === 'juwu' ? 'juwu'
+        : 'ref',
+  );
   /** 视频风格：styleOn 勾上才生效；styleId='auto' 走时间戳随机（前三镜不重样），其余为指定风格 */
   const [styleOn, setStyleOn] = useState(nodeData?.styleOn === true);
   const [styleId, setStyleId] = useState(String(nodeData?.styleId || 'cinema'));
@@ -2841,6 +2856,60 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         persist({ shots: list });
       }
 
+      if (stage && stageBgMode === 'juwu') {
+        // 巨物仙境：组件描述 → 先出一张空背景图（Qwen2.1-Turbo）→ 把人物抠出来合成进去 → 再交给视频模型。
+        // 为什么绕这一圈：巨物的「大」全靠像素里的透视和遮挡，H3 光看文字会把它缩成一堵墙（实测）。
+        const prevId = shot.jwSceneId || (idx > 0 ? list[idx - 1]?.jwSceneId : undefined);
+        const jw = buildJuwuSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
+        const srcKey = `${mainImage}|${jw.text}|${params.width}x${params.height}`;
+        let base = shot.jwuBase && shot.jwuBaseSrc === srcKey ? shot.jwuBase : '';
+        let bgPath = shot.jwuBg || '';
+        if (!base) {
+          try {
+            setNotice(`镜${shot.n} 巨物仙境：正在生背景图（${jw.scene.cn}，约 30~60 秒）`);
+            if (!bgPath) {
+              const bg = await api.stageBackdrop({
+                prompt: jw.text, negative: JUWU_NEGATIVE,
+                seed: seed + idx * 131, width: params.width, height: params.height,
+              });
+              bgPath = bg.path;
+            }
+            setNotice(`镜${shot.n} 巨物仙境：背景图出来了，正在把人物合成进「${jw.scene.cn}」`);
+            const c = await api.stageComposite({
+              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              // 人小一点、巨物大一点：0.7 是「站在巨物脚下」的比例，0.9 会把人撑满画面、把巨物压回一堵墙
+              fgScale: 0.7,
+            });
+            base = c.path;
+          } catch (e: any) {
+            base = '';
+            bgPath = '';
+            setNotice(`镜${shot.n} 巨物仙境没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
+          }
+        }
+        if (base) {
+          submitImage = base;
+          submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_JUWU
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        } else {
+          // 兜底：背景图没生成出来，就把这段组件描述直接写进提示词，让 H3 自己搭（望月同款模板）
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_WANGYUE
+            .replace(/\{scene\}/g, jw.text)
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        }
+        list = list.map((s, i) => (i === idx
+          ? {
+            ...s, jwSceneId: jw.scene.id, jwSceneName: jw.scene.cn, jwSceneText: jw.text,
+            jwuBg: bgPath || undefined, jwuBase: base || undefined, jwuBaseSrc: base ? srcKey : undefined,
+          }
+          : s));
+        setShots(list);
+        persist({ shots: list });
+      }
+
       const { runId } = await api.runWorkflow({
         workflowId,
         image: submitImage,
@@ -3257,7 +3326,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               : ' · 产品特写镜没有产品图可用 → 会降级成半身/全身，想拍产品就把「📦 产品参考图」节点接进来')}
             {stage && (stageBgMode === 'wangyue'
               ? ' · 背景＝望月仙境（逐镜随机，不吃图2）'
-              : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
+              : stageBgMode === 'juwu'
+                ? ' · 背景＝巨物仙境（逐镜生背景图＋人物合成，不吃图2）'
+                : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
             {voice && voBgOn && (voCutout
               ? ' · 随机换背景已开启（人物已抠像，原图背景不进画面）'
               : ' · 随机换背景已开启：第一次生成会先抠像')}
@@ -3422,14 +3493,24 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   onClick={() => { setStageBgMode('wangyue'); persist({ stageBgMode: 'wangyue' }); }}>
                   🌙 望月仙境（逐镜随机）
                 </button>
+                <button className={`bot-chip${stageBgMode === 'juwu' ? ' on' : ''}`} disabled={busy}
+                  title="巨物仙境：六条线（通天巨瀑 / 峡谷巨冰月 / 星空浮空天宫 / 白玉盘龙巨柱 / 山嵌仙宫 / 凤凰彩壁），每线 8 层元素组件按时间因子逐镜重拼成一句场景，先生成一张「空的巨物背景图」，再把人物合成进去——巨物的体量靠像素，不靠文字"
+                  onClick={() => { setStageBgMode('juwu'); persist({ stageBgMode: 'juwu' }); }}>
+                  🏔 巨物仙境（逐镜生背景图）
+                </button>
               </div>
               {stageBgMode === 'wangyue' ? (
                 <div className="muted tiny-text mt4">
                   望月仙境：<b>不使用</b>「🎨 背景参考图」——{WANGYUE_SCENES.length} 条场景线 ×{WANGYUE_SCENES[0].layers.length} 层子元素，
                   按时间种子逐镜重拼，相邻两镜不撞同一体系；人物仍是图1 的脸，现场演唱
                 </div>
+              ) : stageBgMode === 'juwu' ? (
+                <div className="muted tiny-text mt4">
+                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 先出一张<b>空的巨物背景图</b>（约 30~60 秒/镜，同图有缓存）
+                  → 人物抠像合成进去 → 再出视频。背景里刻意<b>没有一个人</b>，人只来自图1；第一镜会多花一分钟，之后同素材不重复
+                </div>
               ) : (
-                <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境'}</div>
+                <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
               )}
               {styleSection}
               <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
@@ -3453,13 +3534,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🎪 现场道具（{STAGE_PROPS.length} 件）
               </label>
-              <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode === 'wangyue' ? '（望月仙境模式下不生效）' : ''}`}>
-                <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode === 'wangyue'}
+              <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下生效）' : ''}`}>
+                <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode !== 'ref'}
                   onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
                 🏟 背景强绑定（图2 双注入）
               </label>
-              <label className="bot-check" title={`勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台${stageBgMode === 'wangyue' ? '（望月仙境模式下不生效）' : ''}`}>
-                <input type="checkbox" checked={stageComposite} disabled={stageBgMode === 'wangyue'}
+              <label className="bot-check" title={`勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下可调；望月/巨物模式各自走自己的合成）' : ''}`}>
+                <input type="checkbox" checked={stageComposite} disabled={stageBgMode !== 'ref'}
                   onChange={(e) => { setStageComposite(e.target.checked); persist({ stageComposite: e.target.checked }); }} />
                 🎬 背景合成（人物贴进背景舞台再生成）
               </label>
@@ -3735,6 +3816,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   {stage && !!s.wkSceneName && (
                     <div className="bot-shot-meta">
                       <span title={s.wkSceneText}>🌙 望月仙境 · {s.wkSceneName}</span>
+                    </div>
+                  )}
+                  {stage && !!s.jwSceneName && (
+                    <div className="bot-shot-meta">
+                      <span title={s.jwSceneText}>🏔 巨物仙境 · {s.jwSceneName}</span>
+                      {s.jwuBg ? (
+                        <>
+                          {' '}<a href={`/media/outputs/${encodeURIComponent(s.jwuBg.split(/[\\/]/).pop() || '')}`}
+                            target="_blank" rel="noreferrer" title="这一镜生成的那张空背景图（人物是后面合成进去的）">看背景图</a>
+                        </>
+                      ) : null}
                     </div>
                   )}
                   {(sceneAct || stage) && !!s.videoStyleName && (
