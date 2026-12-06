@@ -2041,6 +2041,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         : nodeData?.stageBgMode === 'fuse' ? 'fuse'
           : 'ref',
   );
+  /** 舞台光重打光（实验）：先用 Qwen 改图把定妆照改成舞台侧逆光，再抠图合成。
+   *  好处是光向统一、全片同一张脸；代价是改图会重画一部分衣料（默认关，勾了先看一张再决定）。 */
+  const [stageRelight, setStageRelight] = useState(!!nodeData?.stageRelight);
   /** 融合仙境「混搭度」：每层元素跨家抽取的概率。0＝只用主结构那一家的元素（纯粹单家世界观），
    *  1＝能跨的全跨（平台地面/天体仍按三次方衰减，避免物理上打起来） */
   const [fuseMix, setFuseMix] = useState(() => {
@@ -2833,7 +2836,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         if (!base) {
           try {
             const c = await api.stageComposite({
-              person: mainImage, bg: bgRef, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgRef, width: params.width, height: params.height,
             });
             base = c.path;
           } catch (e: any) {
@@ -2882,7 +2885,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             }
             setNotice(`镜${shot.n} 望月仙境：背景图出来了，正在把人物合成进「${wk.scene.cn}」`);
             const c = await api.stageComposite({
-              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
               fgScale: 0.7,
             });
             base = c.path;
@@ -2935,7 +2938,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             }
             setNotice(`镜${shot.n} 巨物仙境：背景图出来了，正在把人物合成进「${jw.scene.cn}」`);
             const c = await api.stageComposite({
-              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
               // 人小一点、巨物大一点：0.7 是「站在巨物脚下」的比例，0.9 会把人撑满画面、把巨物压回一堵墙
               fgScale: 0.7,
             });
@@ -2989,7 +2992,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             }
             setNotice(`镜${shot.n} 融合仙境：背景图出来了，正在把人物合成进「${fu.mixCn}」`);
             const c = await api.stageComposite({
-              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
               fgScale: 0.7,
             });
             base = c.path;
@@ -3661,6 +3664,20 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               ) : (
                 <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
               )}
+              <div className="lib-head mt8">💡 光影融合（抠像合成后处理）</div>
+              <label className="bot-check" title="勾上＝先让 Qwen 改图把人物定妆照改成舞台侧逆光，再抠像合成（每个角色只跑一次，约 2 分钟，之后全片复用同一张）。代价：改图会轻微重画衣料，勾了先出一张看脸和衣服再决定">
+                <input type="checkbox" checked={stageRelight}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setStageRelight(v);
+                    persist({ stageRelight: v });
+                  }} />
+                舞台光重打光（实验：换光向，可能轻微改衣料）
+              </label>
+              <div className="muted tiny-text mt4">
+                默认关。合成本身已经做了<b>预乘缩放、哑光修边、边缘去污、环境色偏、亮侧轮廓光、脚底落影、统一颗粒</b>；
+                勾上这一项再加一层「定妆照先按场景光重打光」，好处是全片光向一致、脸也一致，坏处是白纱这类半透材质会被改层数。
+              </div>
               {styleSection}
               <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
               <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞台动作；不勾＝全程只有演唱律动，不排动作">

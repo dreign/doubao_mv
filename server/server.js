@@ -15,6 +15,7 @@ const wfLib = require_('./workflow_lib.cjs');
 const presets = require_('./presets.cjs');
 const { stitch } = require_('./stitch.cjs');
 const { compositeStage, cutoutOnGray } = require_('./stage_composite.cjs');
+const { relightComposite } = require_('./relight.cjs');
 const { generateBackdrop } = require_('./backdrop.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -187,6 +188,22 @@ async function api(req, res, url) {
         person: b.person, bg: b.bg,
         width: Number(b.width) || 1280, height: Number(b.height) || 720,
         fgScale: b.fgScale,
+        outputsDir: OUTPUTS,
+      });
+      return ok(res, r);
+    } catch (e) { return fail(res, e.message); }
+  }
+
+  // 舞台画布「舞台光重打光」：把抠图合成图再过一遍 Qwen 改图，让光向与场景对上
+  if (p === '/api/stage/relight' && req.method === 'POST') {
+    const b = await readBody(req);
+    try {
+      const r = await relightComposite({
+        image: b.image, prompt: b.prompt,
+        width: Number(b.width) || 720, height: Number(b.height) || 1280,
+        seed: Number(b.seed) || 1,
+        megapixels: Number(b.megapixels) || 1.0,
+        sigmas: b.sigmas,
         outputsDir: OUTPUTS,
       });
       return ok(res, r);

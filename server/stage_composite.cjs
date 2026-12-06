@@ -11,6 +11,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { comfyJson, COMFY_INPUT, COMFY_OUTPUT } = require('./workflow_lib.cjs');
+const { relightComposite } = require('./relight.cjs');
 
 const FFMPEG = process.env.FFMPEG_BIN || 'ffmpeg';
 const PY = process.env.PYTHON_BIN || 'python';
@@ -30,12 +31,18 @@ function cacheTag(files, w, h) {
   return h1.digest('hex').slice(0, 10);
 }
 
-async function cutout(personName, tag) {
+/** 抠图模型：BEN2 > Inspyrenet > RMBG-2.0 > RMBG-1.4。
+ *  BEN2 是发丝级（白纱、碎发、耳饰细边都能留住），RMBG-1.4 明显偏二值、边缘是刀切的，
+ *  实测同一个素材换 BEN2，边缘彩边和断发少一截；节点不支持时按顺序退回。 */
+const REMBG_MODELS = (process.env.COMFY_REMBG_MODEL || 'BEN2,Inspyrenet,RMBG-2.0,RMBG-1.4')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+
+async function cutout(personName, tag, model = REMBG_MODELS[0]) {
   const graph = {
     1: { class_type: 'LoadImage', inputs: { image: personName } },
     2: {
       class_type: 'easy imageRemBg',
-      inputs: { images: ['1', 0], rem_mode: 'RMBG-1.4', image_output: 'Hide', save_prefix: 'mvc' },
+      inputs: { images: ['1', 0], rem_mode: model, image_output: 'Hide', save_prefix: 'mvc' },
     },
     3: { class_type: 'SaveImage', inputs: { images: ['2', 0], filename_prefix: `mvc_cut/comp_${tag}` } },
   };
@@ -45,7 +52,9 @@ async function cutout(personName, tag) {
     body: JSON.stringify({ prompt: graph, client_id: `mvc_comp_${tag}` }),
   });
   if (sub && sub.node_errors && Object.keys(sub.node_errors).length) {
-    throw new Error('抠图节点校验失败：' + JSON.stringify(sub.node_errors).slice(0, 300));
+    const err = new Error('抠图节点校验失败：' + JSON.stringify(sub.node_errors).slice(0, 300));
+    err.nodeErrors = true;
+    throw err;
   }
   const promptId = sub.prompt_id;
   const deadline = Date.now() + 180 * 1000;
@@ -82,11 +91,46 @@ async function cutout(personName, tag) {
   throw new Error('抠图超时（180s）');
 }
 
+/** 定妆照改光：只改光，不动人。后面全片都从这张抠，所以光向统一、脸也统一。 */
+const PERSON_RELIGHT_PROMPT =
+  '保持<image1>中人物的脸型、五官、妆容、发型与发饰、服装、姿态完全不变，只重新打光：'
+  + '改成一盏暖金色侧逆光从她左后方打来，沿着发丝边缘、肩线与白色衣料勾出一道暖边；'
+  + '正面留一点柔和天光补亮面部，暗部染上淡淡的环境暖灰；'
+  + '人物与背景的颗粒和锐度保持一致，轮廓边缘自然过渡。背景保持干净的中性灰，不增加任何元素，不改变构图与人物大小。';
+
+async function relightPerson(person, outputsDir) {
+  const st = fs.statSync(person);
+  const ptag = crypto.createHash('sha1')
+    .update(`${path.basename(person)}:${st.size}:${Math.round(st.mtimeMs)}`)
+    .digest('hex').slice(0, 10);
+  const name = `relitp_${ptag}.png`;
+  const outPath = path.join(outputsDir, name);
+  if (fs.existsSync(outPath)) return outPath;
+  const r = await relightComposite({
+    image: person, prompt: PERSON_RELIGHT_PROMPT, outputsDir, prefix: 'relitp', megapixels: 1.6,
+  });
+  return r.path;
+}
+
+/** 按 REMBG_MODELS 顺序试：只有「节点校验失败（模型没装）」才换下一个，运行期错误直接抛。 */
+async function cutoutWithFallback(personName, tag) {
+  let lastErr = null;
+  for (const m of REMBG_MODELS) {
+    try {
+      return await cutout(personName, tag, m);
+    } catch (e) {
+      lastErr = e;
+      if (!e.nodeErrors) throw e;
+      console.warn('[composite] 抠图模型不可用，换下一个：', m);
+    }
+  }
+  throw lastErr || new Error('抠图失败：没有可用的抠图模型');
+}
+
 /**
  * 合成一帧「人物站在背景舞台」的图。
  * @returns {Promise<{path:string,url:string,cached:boolean}>}
- */
-async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale }) {
+ */async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale, relight }) {
   if (!person || !bg) throw new Error('缺少人物图或背景图');
   if (!fs.existsSync(person)) throw new Error('人物图文件不存在');
   if (!fs.existsSync(bg)) throw new Error('背景图文件不存在');
@@ -95,17 +139,32 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
   const H = Math.max(256, Math.round(Number(height) || 720));
   // 人物占画面高度的比例：舞台默认 0.9（演唱要看清脸）；巨物仙境给 0.7（人小、巨物大，才有压迫感）
   const SCALE = Math.min(0.95, Math.max(0.4, Number(fgScale) || 0.9));
+  // 舞台光重打光默认开（STAGE_RELIGHT=0 或请求参数可关）：
+  // 改的是「人物定妆照」这一张，按人缓存一次，全片所有镜共用同一张重打光后的人像——
+  // 这样光向对上了，而且全片的脸是同一张，不会一镜一个样。每镜只多一次抠图，不再多跑改图。
+  const wantRelight = relight === undefined ? String(process.env.STAGE_RELIGHT || '') === '1' : !!relight;
   const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}`;
-  const name = `stage_base_${tag}_v2.png`;
-  const outPath = path.join(outputsDir, name);
-  if (fs.existsSync(outPath)) return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: true };
+  const outName = `stage_base_${tag}_${wantRelight ? 'v3' : 'v2'}.png`;
+  const outPath = path.join(outputsDir, outName);
+  const maskPath = path.join(outputsDir, `stage_base_${tag}_${wantRelight ? 'v3' : 'v2'}.mask.png`);
+  if (fs.existsSync(outPath)) return { path: outPath, url: `${mediaBase}/${encodeURIComponent(outName)}`, cached: true };
+
+  let personFile = person;
+  if (wantRelight) {
+    try {
+      const relitPerson = await relightPerson(person, outputsDir);
+      if (relitPerson && fs.existsSync(relitPerson)) personFile = relitPerson;
+    } catch (e) {
+      console.warn('[composite] 定妆照重打光失败，用原图继续：', String(e && e.message || e).slice(0, 200));
+    }
+  }
 
   fs.mkdirSync(outputsDir, { recursive: true });
   fs.mkdirSync(COMFY_INPUT, { recursive: true });
-  const pName = `mvc_${tag}_p${path.extname(person) || '.png'}`;
-  fs.copyFileSync(person, path.join(COMFY_INPUT, pName));
+  const pName = `mvc_${tag}_p${path.extname(personFile) || '.png'}`;
+  fs.copyFileSync(personFile, path.join(COMFY_INPUT, pName));
 
-  const cut = await cutout(pName, tag);
+  const cut = await cutoutWithFallback(pName, tag);
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
   const fgH = Math.round(H * SCALE);
@@ -119,6 +178,7 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
       '--cut', cut, '--bg', bg, '--out', outPath,
       '--width', String(W), '--height', String(H),
       '--scale', String(SCALE), '--yoff', String(yOff),
+      '--mask', maskPath,
     ], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 150 * 1000 });
     done = fs.existsSync(outPath);
   } catch (e) {
@@ -135,7 +195,7 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
     });
   }
   if (!fs.existsSync(outPath)) throw new Error('ffmpeg 合成失败');
-  return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: false };
+  return { path: outPath, url: `${mediaBase}/${encodeURIComponent(outName)}`, cached: false };
 }
 
 /**

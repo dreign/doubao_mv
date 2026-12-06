@@ -71,6 +71,7 @@ def main():
     ap.add_argument('--rim', type=float, default=0.55)
     ap.add_argument('--shadow', type=float, default=0.38)
     ap.add_argument('--grain', type=float, default=1.5)
+    ap.add_argument('--mask', default='', help='可选：把人物 alpha 存成一张灰度图，供重打光后回贴用')
     args = ap.parse_args()
 
     W, H = max(256, args.width), max(256, args.height)
@@ -151,6 +152,13 @@ def main():
 
     out = Image.fromarray((canvas * 255 + 0.5).astype(np.uint8), 'RGB')
     out.save(args.out)
+
+    # 人物遮罩：重打光之后只把「人」贴回来，背景保持原来那张清晰的（不然改图模型会把整张背景重画软）
+    if args.mask:
+        full = np.zeros((H, W), dtype=np.float32)
+        full[y0:y0 + fg_h, x0:x0 + fg_w] = a
+        Image.fromarray((np.clip(full, 0, 1) * 255 + 0.5).astype(np.uint8), 'L').save(args.mask)
+
     print('ok', args.out, out.size)
 
 
