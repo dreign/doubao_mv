@@ -24,7 +24,7 @@ export const STAGE_ACTION_CAT = 'vocal';
  * 关键前提：H3 以合成后的图1 为画面先验。人物素材本身是「手持麦」抠像时，
  * 提示词写「stand mic」也压不住——模型会沿用参考图里的手与麦，结果手里一支、架上一支。
  * 所以这里的 usage 必须写清「素材也得对」，界面直接把它显示出来。 */
-export type MicMode = 'hand' | 'stand' | 'headset';
+export type MicMode = 'none' | 'hand' | 'stand' | 'headset';
 
 export const MIC_MODES: {
   id: MicMode;
@@ -33,6 +33,13 @@ export const MIC_MODES: {
   usage: string;
   en: string;
 }[] = [
+  {
+    id: 'none',
+    label: '🚫 无（默认）',
+    usage: '不指定麦克风：提示词只写「开口唱」，并明确禁止画面里出现任何麦，手部状态完全交给参考图。素材里手上有麦就保持手持，空手就是空手唱——姿势素材已经定死、不想被提示词改写时用这一档。',
+    en: 'The singer sings live on camera, mouth opening clearly on the lyrics, weight and head moving with the beat, '
+      + 'nothing held in the hands, both hands empty: no microphone, no mic stand and no cable anywhere in the frame',
+  },
   {
     id: 'hand',
     label: '🎤 手持',
@@ -58,15 +65,14 @@ export const MIC_MODES: {
   },
 ];
 
-export const micLine = (mode: MicMode = 'hand'): string =>
+export const micLine = (mode: MicMode = 'none'): string =>
   (MIC_MODES.find((m) => m.id === mode) || MIC_MODES[0]).en;
 
-/** 把 {mic} 占位符换成所选档位。
+/** 把 {mic} 占位符换成所选档位（默认「无」＝只写开口唱，手部交给参考图）。
  *  老模板里写死的是「handheld mic」那句，这里一并替掉，兼容没有占位符的旧节点数据。 */
-export function applyMic(tpl: string, mode: MicMode = 'hand'): string {
+export function applyMic(tpl: string, mode: MicMode = 'none'): string {
   const line = micLine(mode);
   if (tpl.includes('{mic}')) return tpl.replace(/\{mic\}/g, line);
-  if (mode === 'hand') return tpl;
   return tpl
     .replace(/The singer performs live into a handheld mic, mouth opening clearly on the lyrics, weight shifting with the beat\.?/gi, line)
     .replace(/She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat,?/gi, line);

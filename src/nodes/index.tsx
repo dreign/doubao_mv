@@ -2024,8 +2024,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 场景×动作画布：只在这些类别里随机（空＝全池随机） */
   const [sceneCat, setSceneCat] = useState<string>(String(nodeData?.sceneCat || ''));
   const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat || (stage ? STAGE_ACTION_CAT : '')));
-  /** 舞台画布：麦克风档位（手持 / 支架 / 耳麦）。只改唱歌那句，不动场景与运镜 */
-  const [micMode, setMicMode] = useState<MicMode>((nodeData?.micMode === 'stand' || nodeData?.micMode === 'headset') ? nodeData.micMode : 'hand');
+  /** 舞台画布：麦克风档位（无 / 手持 / 支架 / 耳麦），默认「无」＝不指定，手部状态交给参考图 */
+  const [micMode, setMicMode] = useState<MicMode>(
+    nodeData?.micMode === 'hand' || nodeData?.micMode === 'stand' || nodeData?.micMode === 'headset'
+      ? nodeData.micMode
+      : 'none',
+  );
   /** 舞台画布：两类元素各自是否入镜（不勾＝全程不出现），都默认勾上 */
   const [stageActsOn, setStageActsOn] = useState(nodeData?.stageActsOn !== false);
   const [stagePropsOn, setStagePropsOn] = useState(nodeData?.stagePropsOn !== false);
@@ -3664,7 +3668,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
               )}
               {styleSection}
-              <div className="lib-head mt8">🎤 麦克风（手怎么拿麦，决定能排哪些动作）</div>
+              <div className="lib-head mt8">🎤 麦克风（默认「无」＝不指定，只写开口唱）</div>
               <div className="lib-chips">
                 {MIC_MODES.map((m) => (
                   <button key={m.id} className={`bot-chip${micMode === m.id ? ' on' : ''}`} disabled={busy}
@@ -3678,7 +3682,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 {MIC_MODES.find((m) => m.id === micMode)?.usage}
               </div>
               <div className="muted tiny-text mt4">
-                换档只改提示词里「怎么唱麦」那一句，不动场景与运镜；<b>但人物素材要先对上</b>——
+                「无」= 提示词里只留「开口唱」，不写任何麦，手部完全跟参考图；
+                其余三档会改写那一句，<b>但人物素材也要先对上</b>——
                 H3 认合成后的图1，手里有麦的素材配「支架」会变成手里一支、架上一支。
               </div>
               <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
