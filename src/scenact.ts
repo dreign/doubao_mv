@@ -246,6 +246,7 @@ const ANGLE_EN: Record<string, string> = {
   背后侧: 'framed from behind and slightly to the side',
   观众席仰角: 'framed from the audience level slightly below the stage',
   台口侧后: 'framed from behind the stage lip with the band in soft foreground',
+  台口侧前: 'framed from the front side of the stage lip, slightly below deck level, the performer kept in three-quarter view toward the lens, band silhouettes soft in the foreground',
 };
 
 const MOVE_EN: Record<string, string> = {

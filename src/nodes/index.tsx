@@ -43,7 +43,7 @@ import {
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
-  MIC_MODES, applyMic, type MicMode, type StageProp,
+  MIC_MODES, applyMic, lockFace, type MicMode, type StageProp,
 } from '../stagecanvas';
 
 const SECTION_COLOR: Record<string, string> = {
@@ -2268,7 +2268,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
-    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
+    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn, micMode) : [];
     // 口播画布：中景半身 / 全景全身 / 产品特写 三档轮换，第 1 镜必半身
     const voPlans = voice ? planVoiceShots(n, planSeed, !!prodRef, voBgOn, voKindMode) : [];
     // 口播画布「随机换背景」：按时间种子逐镜发一条场景（相邻不撞，池子用完才回环）
@@ -2599,7 +2599,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 按当前复选框重排整片：勾掉的那类元素直接清空；区间、种子、运镜不动 */
   const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0) => {
     if (!stage || !shots.length) return;
-    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn);
+    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn, micMode);
     const next = shots.map((s, i) => ({ ...s, ...applyStageBeat(s, plan[i]?.act || null, plan[i]?.prop || null) }));
     setShots(next);
     persist({ shots: next });
@@ -2610,7 +2610,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (!shots.length || !stage) return;
     const slots = shots.map((s, i) => (s.actionId ? i : -1)).filter((i) => i >= 0);
     if (!slots.length) return;
-    const acts = planStageActions(slots.length, freshSeed(), actionCat || STAGE_ACTION_CAT);
+    const acts = planStageActions(slots.length, freshSeed(), actionCat || STAGE_ACTION_CAT, micMode);
     const byIdx = new Map<number, ActionTemplate>();
     slots.forEach((idx, k) => { if (acts[k]) byIdx.set(idx, acts[k]); });
     const next = shots.map((s, i) => (byIdx.has(i) ? { ...s, ...applyStageAct(s, byIdx.get(i)!) } : s));
@@ -2623,7 +2623,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot || !stage || !shot.actionId) return;
     const used = shots.filter((_, i) => i !== idx).map((s) => s.actionId || '');
-    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || STAGE_ACTION_CAT);
+    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || STAGE_ACTION_CAT, micMode);
     if (!act) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyStageAct(s, act) } : s));
     setShots(next);
@@ -3029,7 +3029,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       // 麦克风档位：舞台五条分支的模板里都留了 {mic}（旧模板是 handheld 那句），
       // 统一在这里替换一次，免得每个分支各写一遍
-      if (stage) submitPrompt = applyMic(submitPrompt, micMode);
+      if (stage) submitPrompt = lockFace(applyMic(submitPrompt, micMode));
 
       const { runId } = await api.runWorkflow({
         workflowId,

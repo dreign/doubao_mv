@@ -36,9 +36,9 @@ export const MIC_MODES: {
   {
     id: 'none',
     label: '🚫 无（默认）',
-    usage: '不指定麦克风：提示词只写「开口唱」，并明确禁止画面里出现任何麦，手部状态完全交给参考图。素材里手上有麦就保持手持，空手就是空手唱——姿势素材已经定死、不想被提示词改写时用这一档。',
-    en: 'The singer sings live on camera, mouth opening clearly on the lyrics, weight and head moving with the beat, '
-      + 'nothing held in the hands, both hands empty: no microphone, no mic stand and no cable anywhere in the frame',
+    usage: '不指定麦克风：提示词只写「开口唱、双手空着」，手部状态完全交给参考图。素材里手上有麦就保持手持，空手就是空手唱——姿势素材已经定死、不想被提示词改写时用这一档。',
+    en: 'The singer sings live on camera, mouth opening clearly on the lyrics; both hands stay empty and open, '
+      + 'doing nothing except the gesture described below',
   },
   {
     id: 'hand',
@@ -207,13 +207,14 @@ export function planStageBeats(
   actionCat = STAGE_ACTION_CAT,
   useActs = true,
   useProps = true,
+  micMode: MicMode = 'none',
 ): { act: ActionTemplate | null; prop: StageProp | null }[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const actRand = motionRand(seed + 4409);
   const propRand = motionRand(seed + 9137);
   const actFlags = useActs ? spacedFlags(count, actRand, 0) : Array.from({ length: count }, () => false);
   const propFlags = useProps ? spacedFlags(count, propRand, 1 + Math.floor(propRand() * 2)) : Array.from({ length: count }, () => false);
-  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat) : [];
+  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat, micMode) : [];
   const props = useProps ? planStageProps(count, seed) : Array.from({ length: count }, () => null);
   let ai = 0;
   return Array.from({ length: count }, (_, i) => ({
@@ -223,9 +224,9 @@ export function planStageBeats(
 }
 
 /** 排 n 镜的动作：一轮内每个动作用一次，相邻两镜不撞招（与场景×动作画布同一套规则） */
-export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT): ActionTemplate[] {
+export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT, micMode: MicMode = 'none'): ActionTemplate[] {
   const count = Math.max(1, Math.floor(n) || 1);
-  const pool = actionsOf(actionCat);
+  const pool = actionsForStage(actionCat, micMode);
   if (!pool.length) return [];
   if (pool.length === 1) return Array.from({ length: count }, () => pool[0]);
   const rand = motionRand(seed + 5813);
@@ -245,14 +246,21 @@ export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTI
   return out;
 }
 
+/** 舞台池：把依赖麦架的动作按档位剔掉（麦克风不是「支架」时「扶麦架」根本演不出来） */
+export function actionsForStage(actionCat = STAGE_ACTION_CAT, micMode: MicMode = 'none'): ActionTemplate[] {
+  const pool = actionsOf(actionCat || STAGE_ACTION_CAT);
+  return micMode === 'stand' ? pool : pool.filter((a) => !a.needsMic);
+}
+
 /** 单镜重抽动作：避开本镜原动作，也尽量避开同片已用过的 */
 export function rerollStageAction(
   seed: number,
   usedIds: string[],
   avoidId: string,
   actionCat = STAGE_ACTION_CAT,
+  micMode: MicMode = 'none',
 ): ActionTemplate | null {
-  const pool = actionsOf(actionCat);
+  const pool = actionsForStage(actionCat, micMode);
   if (!pool.length) return null;
   const rand = motionRand(seed);
   const fresh = pool.filter((a) => a.id !== avoidId && !usedIds.includes(a.id));
@@ -266,6 +274,20 @@ export function stageBeatEn(act: ActionTemplate | undefined | null, prop: StageP
   const a = act ? `Action on stage: ${act.en}.` : '';
   const p = prop ? `Live detail: ${prop.en}.` : '';
   return `${a}${p}`.trim();
+}
+
+/** 舞台收尾的脸部锁定。
+ *  H3 对「机位在后方」「回望」这类词极敏感，一句「镜头位于人物后方」就能让她整个转过去——
+ *  脸一背对镜头，口型再好也等于没在唱。所以拼完提示词统一在末尾再压一句硬约束，
+ *  顺手把旧画布里存的背侧机位文案改成正面/三四侧（老节点数据里的 motion 字符串还带着它）。 */
+export function lockFace(tpl: string): string {
+  const t = tpl
+    .replace(/背后侧方机位/g, '三四侧机位')
+    .replace(/机位在台口侧后方/g, '机位在台口侧前方')
+    .replace(/framed from behind and slightly to the side/gi, 'framed from a three-quarter angle')
+    .replace(/framed from behind the stage lip/gi, 'framed from the front side of the stage lip');
+  if (/never the back of her head/i.test(t)) return t;
+  return `${t} The camera always stays on the front side of the singer: her face is fully visible to the lens — front, three-quarter or a clean profile at most — never the back of her head, never a full turn away from camera.`;
 }
 
 /** 巨物 / 望月 / 融合的舞台里没有观众、没有乐队、没有台口：
@@ -302,14 +324,18 @@ export const DEFAULT_STAGE_PROMPT =
   + 'Photoreal concert film, hard stage key light with a cool back rim, deep clean blacks, no overlay graphics and no extra elements.';
 
 /** 背景合成模式用的提示词：此时图1 已经是「人物站在用户背景舞台」的合成图，
- *  场地不再靠 ref_image_2（H3 ref2v 不会照抄场景），而是要求模型守住这张合成图里的场地。 */
+ *  场地不再靠 ref_image_2（H3 ref2v 不会照抄场景），而是要求模型守住这张合成图里的场地。
+ *  ⚠ 这里曾经写死「guitar and mic stand」和「sings live into the mic and plays the guitar」，
+ *  背景合成是默认路径，等于每一镜都在给人物塞一把吉他和一个麦架——人物素材本来空手，也会凭空长出来。
+ *  现在改成只锁人 + 锁场地，麦由 {mic} 档位决定。 */
 export const DEFAULT_STAGE_PROMPT_COMP =
-  'Reference image 1 is this shot: keep the same singer — the same face, hair, outfit, guitar and mic stand — '
+  'Reference image 1 is this shot: keep the same singer — the same face, hair, outfit and silhouette — '
   + 'and keep the venue exactly as it is: the arena architecture, the audience ring with light sticks, '
   + 'the truss and the row of stage lights behind her, and the glossy stage floor. '
   + 'Do not replace, redesign or relocate the venue; never turn it into a black studio or an empty backdrop. '
-  + 'She sings live into the mic and plays the guitar, weight and head moving with the beat, '
-  + 'stage haze drifting, the crowd lights twinkling. '
+  + 'Add nothing to the frame that is not already in Reference image 1. '
+  + '{mic}. '
+  + 'Weight and head moving with the beat, stage haze drifting, the crowd lights twinkling. '
   + '{story} '
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
