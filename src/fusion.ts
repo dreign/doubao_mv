@@ -133,7 +133,7 @@ function build(seed: number, mainLine: FusionLine, mixRate: number): FusionScene
   const color = used.palette ? `Colour palette: ${used.palette}. ` : '';
 
   const text = `Vertical nine-by-sixteen establishing view of an empty stage, no people anywhere in frame. `
-    + anchor + `${body}. ` + color + `${JUWU_DETAIL} ${JUWU_STYLE}.`;
+    + anchor + `${body}. ` + color + `${JUWU_DETAIL} ${JUWU_STYLE}. ${FUSION_GRADE}`;
 
   return { mainId: mainLine.id, mainCn: mainLine.cn, mixCn, crossCount, text };
 }
@@ -162,4 +162,16 @@ export function buildFusionSceneAvoid(seed: number, avoidMainId?: string, mixRat
   return build(seed + 1, pickFrom(rand, pool.length ? pool : FUSION_LINES), mixRate);
 }
 
-export const FUSION_NEGATIVE = JUWU_NEGATIVE;
+/** 融合专属影调：两家底子都偏「仙气淡雾」，混起来容易一片灰。
+ *  这段只作用于影调/色彩/清晰度，不改空间结构。 */
+export const FUSION_GRADE =
+  'Saturated cinematic colour grading: jewel-tone jade green, vermilion red, lapis blue and burnished gold separated cleanly, '
+  + 'no desaturated grey cast. High clarity and micro-contrast: crisp edge definition on every beam, tile, stone and metal '
+  + 'surface, sharp specular highlights, deep clean blacks in shadow, fine grain-free surface detail legible at full size. '
+  + 'Atmosphere is confined to the far background only — mid ground and foreground are completely clear, no milky veil, '
+  + 'no haze layer over the subject, no fog wash across the frame. Ultra sharp focus front to back, 8k detail.';
+
+export const FUSION_NEGATIVE = `${JUWU_NEGATIVE}, desaturated, grey cast, milky haze, hazy veil, fog wash over foreground, `
+  + 'low contrast, flat lighting, washed out colours, muddy midtones, blurred edges, soft focus, blurry, out of focus, '
+  + 'low clarity, dull colour, pale pastel, dust veil, smoke screen';
+

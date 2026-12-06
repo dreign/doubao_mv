@@ -30,7 +30,7 @@ import {
 import {
   DEFAULT_STAGE_PROMPT_JUWU, buildJuwuSceneAvoid, JUWU_SCENES, JUWU_NEGATIVE,
 } from '../juwu';
-import { buildFusionSceneAvoid, FUSION_LINES } from '../fusion';
+import { buildFusionSceneAvoid, FUSION_LINES, FUSION_NEGATIVE } from '../fusion';
 import {
   speak, VOICES, SPEEDS, EMOTIONS, DEFAULT_VO_TEXT, buildInstruction, freshVoiceSeed,
   type VoiceGender, type VoiceSpeed, type VoiceEmotion,
@@ -2980,7 +2980,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             setNotice(`镜${shot.n} 融合仙境：正在生背景图（${fu.mixCn}，1080P，约 30~90 秒）`);
             if (!bgPath) {
               const bg = await api.stageBackdrop({
-                prompt: fu.text, negative: JUWU_NEGATIVE,
+                prompt: fu.text, negative: FUSION_NEGATIVE,
                 seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'fubg',
               });
               bgPath = bg.path;
