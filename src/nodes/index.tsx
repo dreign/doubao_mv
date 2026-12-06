@@ -1984,7 +1984,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [motionStyle, setMotionStyle] = useState<MotionStyle>(
     (['mix', 'story', 'emotion', 'stage', 'concert'] as MotionStyle[]).includes(nodeData?.motionStyle)
       ? nodeData.motionStyle
-      : stage ? 'concert' : 'mix',
+      : stage ? 'stage' : 'mix',
   );
   const [motionEnergy, setMotionEnergy] = useState<0 | 1 | 2>(
     [0, 1, 2].includes(Number(nodeData?.motionEnergy)) ? (Number(nodeData.motionEnergy) as 0 | 1 | 2) : 1,

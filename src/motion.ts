@@ -25,7 +25,7 @@ export const MOTION_STYLES: { id: MotionStyle; label: string; tip: string }[] = 
   { id: 'mix', label: '🎲 混搭', tip: '景别、机位、运动全维度混排，长片最不容易看出套路' },
   { id: 'story', label: '🎞 叙事', tip: '中近景为主，每 4~5 镜夹一个全景交代环境，缓推缓移跟随人物' },
   { id: 'emotion', label: '💧 情绪', tip: '特写与浅景深为主，偶尔一个中全景交代处境，适合戏腔、抒情段落' },
-  { id: 'stage', label: '🏛 舞台', tip: '全景与环绕为主，交代环境与身段，适合副歌' },
+  { id: 'stage', label: '🏛 舞台', tip: '近景与半身中景为主（脸占七成以上），全景只做一次交代且必须镜内推近；大全景不进池，720P 下脸会糊' },
   { id: 'concert', label: '🎤 演唱会', tip: '全景/大全景为主，摇臂横掠、台口环绕、观众视角推进，把人物、乐队与观众席串在同一画面里；另含跳切与荷兰倾斜两条' },
 ];
 
@@ -47,7 +47,7 @@ export const MOTION_SIZE: Piece[] = [
   { name: '半身中景', text: '半身中景，取景到胸口以上，人物身后露出一段清晰的环境', tags: ['story', 'emotion'] },
   { name: '中景', text: '中景，取景到腰线以上，留出手臂动作，人物身后是完整的一段街道与建筑', tags: ['story', 'stage'] },
   { name: '中全景', text: '中全景，取景到膝盖以上，人物与周边环境各占画面一半，街道、店铺与行人都清晰可见', tags: ['story', 'stage'] },
-  { name: '全景', text: '全景，人物全身完整入镜，头顶与脚下都留出空间，人物高度约占画面一半，上方是成片的屋顶、街道与天空', tags: ['stage'] },
+  { name: '全景', text: '全景，人物全身完整入镜，头顶与脚下都留出空间，人物高度约占画面一半，上方是成片的屋顶、街道与天空；焦点落在人物脸上，脸部与口型依然清晰可读，背景只做轻微柔化', tags: ['stage'] },
   { name: '大全景', text: '大全景，人物只占画面高度的一小截，镜头在很远处，画面绝大部分是建筑群、街道与天空', tags: ['stage'] },
 ];
 
@@ -58,7 +58,9 @@ export const STYLE_SIZES: Record<MotionStyle, string[]> = {
   mix: ['大特写', '面部特写', '近景', '半身中景', '中景', '中全景', '全景', '大全景'],
   story: ['近景', '近景', '半身中景', '半身中景', '中景', '中景', '中全景', '全景', '大全景'],
   emotion: ['大特写', '大特写', '面部特写', '面部特写', '近景', '近景', '半身中景', '中全景'],
-  stage: ['近景', '中景', '中全景', '中全景', '全景', '全景', '大全景'],
+  stage: ['面部特写', '近景', '近景', '半身中景', '半身中景', '中景', '中景', '中全景', '全景'],
+  // 舞台：脸是主产品。720P 下脸高≈画面内身高×0.13，全景只有 ~80px、大全景 ~33px，口型必糊，
+  // 所以近景/半身/中景占绝大多数，全景只留一次做交代，大全景直接不进池。
   // 演唱会：远景多于近景——舞台、乐队、观众席要同时在场，脸交给偶尔的近景
   concert: ['近景', '中景', '中全景', '中全景', '全景', '全景', '全景', '大全景', '大全景'],
 };
@@ -205,7 +207,16 @@ export function buildMotions(n: number, opt: { style: MotionStyle; energy: 0 | 1
     const sizeIdx = Math.max(0, MOTION_SIZE.indexOf(sizes[i]));
     const a = pickFor(MOTION_ANGLE, sizeIdx, randA, [...usedAngles, '']);
     const allowRare = randM() < 0.13;
-    const m = pickFor(MOTION_MOVE, sizeIdx, randM, [...usedMoves, ''], allowRare);
+    const picked = pickFor(MOTION_MOVE, sizeIdx, randM, [...usedMoves, ''], allowRare);
+    // 全景/大全景里脸只剩几十像素，静止晾满 8 秒必然糊：这类景别一律配镜内缓推，
+    // 让人物在镜内由小变大，收尾落回半身，脸才有可读的口型
+    const push = MOTION_MOVE.find((p) => p.name === '缓推') || picked;
+    // 反过来，面部特写/大特写不能配「拉远」类运动：取景一松，脸就从满屏缩成半身，
+    // 等于把这一镜的表演白扔。这两档只留推近、锁死、绕行这几种「脸不缩水」的运动。
+    const FACE_KEEP = ['缓推', '静止凝视', '环绕缓推', '半弧环绕'];
+    const keepFace = MOTION_MOVE.filter((p) => FACE_KEEP.includes(p.name));
+    const kept = keepFace.find((p) => p.name === picked.name) || keepFace[i % keepFace.length];
+    const m = sizeIdx >= 6 ? push : (sizeIdx <= 1 || sizeIdx === 5) ? (FACE_KEEP.includes(picked.name) ? picked : kept) : picked;
     angles.push(a);
     moves.push(m);
     usedAngles.push(a.name);
