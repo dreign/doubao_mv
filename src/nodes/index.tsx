@@ -3489,7 +3489,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   🎨 背景参考图（强绑定）
                 </button>
                 <button className={`bot-chip${stageBgMode === 'wangyue' ? ' on' : ''}`} disabled={busy}
-                  title="望月仙境：只用三条场景线（人间古境 / 天宫仙阙 / 星河神坛），每线 8 层子元素按时间因子逐镜随机组合，不吃背景图"
+                  title="望月仙境：只用三条场景线（人间古境 / 天宫仙阙 / 星河神坛），每线 8 层子元素按时间因子逐镜随机组合，不吃背景图；提示词里已加三层景深、材质与单主光方向，避免整幅发灰"
                   onClick={() => { setStageBgMode('wangyue'); persist({ stageBgMode: 'wangyue' }); }}>
                   🌙 望月仙境（逐镜随机）
                 </button>
@@ -3506,7 +3506,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 </div>
               ) : stageBgMode === 'juwu' ? (
                 <div className="muted tiny-text mt4">
-                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 先出一张<b>空的巨物背景图</b>（约 30~60 秒/镜，同图有缓存）
+                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 先出一张<b>空的巨物背景图</b>（1MP＋16 步曲线，约 30~60 秒/镜，同图有缓存）
                   → 人物抠像合成进去 → 再出视频。背景里刻意<b>没有一个人</b>，人只来自图1；第一镜会多花一分钟，之后同素材不重复
                 </div>
               ) : (

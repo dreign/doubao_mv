@@ -563,8 +563,22 @@ export const JUWU_SCENES: JuwuScene[] = [
 
 /** 每条线固定的收尾画风句：写实 PBR，明确「空场」「无人物」，压掉插画感 */
 export const JUWU_STYLE =
-  'photoreal PBR materials, cinematic epic scale, volumetric light and atmospheric haze, 8K detail, '
+  'photoreal PBR materials, cinematic epic scale, 8K detail, '
   + 'deep depth of field, Chinese mythic fantasy, empty stage with no people and no characters and no text and no watermark';
+
+/**
+ * 共享的「材质 + 空间比例 + 光影」补强句。
+ * 巨物仙境的旧版收尾反复写 atmospheric haze / volumetric light through mist，
+ * 模型会把整幅统一糊一层雾，微反差被压平，观感就是「结构对但画质虚」。
+ * 这里改成：雾只留在远景，近中景必须硬、必须有可读材质和明确尺度。
+ */
+export const JUWU_DETAIL =
+  'Readable physical materials on every surface: wet basalt and cracked stone joints, weathered bronze with patina, '
+  + 'carved pale jade with visible tool marks, glazed roof tile, coarse rock grain, standing water with sharp reflections. '
+  + 'Strong spatial proportion: the main giant structure enters from the bottom edge and runs out of the top of frame, '
+  + 'the ground plane foreshortens steeply, mid-ground and far-ground separated by real occlusion and scale steps. '
+  + 'One dominant light direction with crisp shadow edges and bright hard highlights; '
+  + 'volumetric haze only in the far distance, near and middle ground hold high micro-contrast and sharp local detail.';
 
 /** 单镜：8+1 层各抽一条，拼成一段可直接喂文生图的英文场景句 */
 export function buildJuwuScene(seed: number): { scene: JuwuScene; text: string } {
@@ -578,7 +592,7 @@ export function buildJuwuScene(seed: number): { scene: JuwuScene; text: string }
   const palette = scene.layers.find((l) => l.key === 'palette');
   const color = palette ? palette.opts[Math.floor(rand() * palette.opts.length) % palette.opts.length] : '';
   const text = `Vertical nine-by-sixteen establishing view of an empty stage, no people anywhere in frame. `
-    + `${scene.anchor}. ${parts.join('. ')}. Colour palette: ${color}. ${JUWU_STYLE}.`;
+    + `${scene.anchor}. ${parts.join('. ')}. Colour palette: ${color}. ${JUWU_DETAIL} ${JUWU_STYLE}.`;
   return { scene, text };
 }
 
@@ -597,7 +611,7 @@ export function buildJuwuSceneAvoid(seed: number, avoidSceneId?: string): { scen
       out = {
         scene,
         text: `Vertical nine-by-sixteen establishing view of an empty stage, no people anywhere in frame. `
-          + `${scene.anchor}. ${parts.join('. ')}. Colour palette: ${color}. ${JUWU_STYLE}.`,
+          + `${scene.anchor}. ${parts.join('. ')}. Colour palette: ${color}. ${JUWU_DETAIL} ${JUWU_STYLE}.`,
       };
     }
   }
@@ -606,7 +620,7 @@ export function buildJuwuSceneAvoid(seed: number, avoidSceneId?: string): { scen
 
 /** 背景图要求的负面词：把「人」和「字」都堵死 */
 export const JUWU_NEGATIVE =
-  'people, person, human, character, figure, silhouette of a person, crowd, hands, face, portrait, text, letters, watermark, logo, cartoon, illustration, painting, sketch, q-version, distorted architecture, low resolution, blurry';
+  'people, person, human, character, figure, silhouette of a person, crowd, hands, face, portrait, text, letters, watermark, logo, cartoon, illustration, painting, sketch, q-version, distorted architecture, low resolution, blurry, hazy, fog wash, washed out, low micro-contrast, soft focus';
 
 /**
  * 巨物仙境的舞台提示词：与「背景合成」同一条路 ——
@@ -623,5 +637,5 @@ export const DEFAULT_STAGE_PROMPT_JUWU =
   + 'Camera: cinematic wide lens with extreme depth, the environment reading huge behind her, '
   + '{motion} '
   + '{story} '
-  + 'Photoreal PBR rendering, volumetric light through mist, 8K detail, no text, no watermark, '
+  + 'Photoreal PBR rendering, crisp micro-detail, sharp local contrast, 8K detail, no text, no watermark, '
   + 'no extra people, no crowd, no modern objects.';

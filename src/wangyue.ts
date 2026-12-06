@@ -317,6 +317,22 @@ export const DEFAULT_STAGE_PROMPT_WANGYUE =
   + 'The environment is NOT taken from any reference image — build exactly this setting and nothing else: {scene} '
   + 'Place her inside that setting as the nearest subject, sharp in the foreground, small against its scale, '
   + 'standing on the ground or platform that the setting provides, with correct perspective and contact shadow. '
+  // 空间比例：三层景深 + 明确的尺度参照（望月此前「空间感弱」就是缺这一层）
+  + 'Compose the frame in three clearly separated planes: a real foreground element close to the lens at the bottom or side of frame, '
+  + 'her platform and her body in the middle plane, and the setting rising away behind her through several receding planes. '
+  + 'The architecture and the giant elements tower far above her head, their tops running out of frame, '
+  + 'so she reads as small inside a very large space, never flattened against a painted backdrop. '
+  // 材质：只作用于环境，绝不能波及她的衣服（写「heavy brocade」时模型会把她的裙子换成织锦）
+  + 'Every surface of the setting, and only the setting, has readable physical material: chipped lacquer and wet weathered stone, '
+  + 'hand-laid slate with visible joints, hammered bronze and cast iron with patina, carved wood with open grain, '
+  + 'beaded water on stone, fine grit where surfaces meet the ground. '
+  + 'Her clothing, its colour, its pattern and her jewellery stay exactly as in Reference image 1, never restyled into new fabric. '
+  // 光影：单一主光方向 + 硬阴影 + 明确的高光落点，杜绝平光糊成一片
+  + 'Lighting: one dominant light direction with a clear source visible or implied in frame, hard directional key with crisp shadow edges, '
+  + 'a bright rim along her shoulders and hair, deep readable shadows that keep detail instead of flat ambient fill, '
+  + 'practical accent lights only where the setting would actually have them. '
+  + 'High micro-contrast, crisp local detail in stone, metal, wood and fabric; clear air in the near and middle distance, '
+  + 'atmospheric haze kept in the far background only, never a soft wash over the whole frame. '
   + 'She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat, '
   + 'hair, sleeves and hem lifting in the moving air. '
   + 'Camera: slow low-angle wide lens, extreme depth, the environment reading huge behind her, '
@@ -324,5 +340,5 @@ export const DEFAULT_STAGE_PROMPT_WANGYUE =
   + '{story} '
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
-  + 'Surreal Chinese fantasy rendering, cinematic grading, volumetric light through mist, 8K detail, '
+  + 'Surreal Chinese fantasy rendering, cinematic grading, 8K detail, physical materials, '
   + 'no text, no watermark, no modern objects, no crowded clutter.';
