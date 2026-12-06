@@ -13,6 +13,7 @@ const { execFileSync } = require('node:child_process');
 const { comfyJson, COMFY_INPUT, COMFY_OUTPUT } = require('./workflow_lib.cjs');
 
 const FFMPEG = process.env.FFMPEG_BIN || 'ffmpeg';
+const PY = process.env.PYTHON_BIN || 'python';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function cacheTag(files, w, h) {
@@ -95,7 +96,7 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
   // 人物占画面高度的比例：舞台默认 0.9（演唱要看清脸）；巨物仙境给 0.7（人小、巨物大，才有压迫感）
   const SCALE = Math.min(0.95, Math.max(0.4, Number(fgScale) || 0.9));
   const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}`;
-  const name = `stage_base_${tag}.png`;
+  const name = `stage_base_${tag}_v2.png`;
   const outPath = path.join(outputsDir, name);
   if (fs.existsSync(outPath)) return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: true };
 
@@ -108,15 +109,31 @@ async function compositeStage({ person, bg, width, height, outputsDir, mediaBase
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
   const fgH = Math.round(H * SCALE);
-  const yOff = Math.round(H * 0.01);
-  const filter =
-    `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}[bgd];`
-    + `[1:v]scale=-1:${fgH}[fg];`
-    + `[bgd][fg]overlay=(W-w)/2:H-h+${yOff}:format=auto`;
-  execFileSync(FFMPEG, ['-y', '-i', bg, '-i', cut, '-filter_complex', filter, '-frames:v', '1', outPath], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    timeout: 90 * 1000,
-  });
+  const yOff = 8;
+  // 合成走 Python 的哑光精修链（预乘缩放、腐蚀羽化、边缘去污、环境光/落影/颗粒）；
+  // Python 不在或脚本报错时退回 ffmpeg 的朴素 overlay，保证出图不中断。
+  let done = false;
+  try {
+    execFileSync(PY, [
+      path.join(__dirname, 'composite.py'),
+      '--cut', cut, '--bg', bg, '--out', outPath,
+      '--width', String(W), '--height', String(H),
+      '--scale', String(SCALE), '--yoff', String(yOff),
+    ], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 150 * 1000 });
+    done = fs.existsSync(outPath);
+  } catch (e) {
+    console.warn('[composite] python 链失败，退回 ffmpeg：', String(e && e.message || e).slice(0, 200));
+  }
+  if (!done) {
+    const filter =
+      `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}[bgd];`
+      + `[1:v]scale=-1:${fgH}[fg];`
+      + `[bgd][fg]overlay=(W-w)/2:H-h+${yOff}:format=auto`;
+    execFileSync(FFMPEG, ['-y', '-i', bg, '-i', cut, '-filter_complex', filter, '-frames:v', '1', outPath], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      timeout: 90 * 1000,
+    });
+  }
   if (!fs.existsSync(outPath)) throw new Error('ffmpeg 合成失败');
   return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: false };
 }
