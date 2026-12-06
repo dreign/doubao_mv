@@ -16,67 +16,27 @@ import type { ActionTemplate } from './scenact/meta';
 
 export type StageProp = { id: string; name: string; en: string };
 
+/** 手部一律「继承参考图」，不做麦克风/吉他开关。
+ *  原因：H3 是图像先验驱动的，文字加道具会被像素顶回来（模板里曾写死 guitar and mic stand，
+ *  结果每镜凭空长出一把吉他和一个麦架）。所以不写任何道具名词，只锁「保持原样、别加东西」——
+ *  素材空手就空手，素材有麦/有琴就自动保持。 */
+export const HANDS_LINE =
+  'Keep both hands exactly as they are in Reference image 1: the same position and the same gesture, '
+  + 'holding whatever they already hold and nothing else; if the hands are empty they stay empty, closed naturally. '
+  + 'Add nothing to the hands.';
+
+/** 把旧画布/旧模板里残留的麦克风句换掉（老节点数据里还带着 handheld mic 那句）。 */
+export function lockHands(tpl: string): string {
+  return tpl
+    .replace(/\{hands\}/g, HANDS_LINE)
+    .replace(/\{mic\}/g, HANDS_LINE)
+    .replace(/The singer performs live into a handheld mic, mouth opening clearly on the lyrics, weight shifting with the beat\.?/gi, HANDS_LINE)
+    .replace(/She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat,?/gi, HANDS_LINE);
+}
+
 /** 舞台画布默认动作类别＝歌手身段（微动作）；
  *  舞蹈律动仍在池里，想拍副歌爆点的那几镜可以在界面上切过去 */
 export const STAGE_ACTION_CAT = 'vocal';
-
-/* ───────────── 麦克风档位 ─────────────
- * 关键前提：H3 以合成后的图1 为画面先验。人物素材本身是「手持麦」抠像时，
- * 提示词写「stand mic」也压不住——模型会沿用参考图里的手与麦，结果手里一支、架上一支。
- * 所以这里的 usage 必须写清「素材也得对」，界面直接把它显示出来。 */
-export type MicMode = 'none' | 'hand' | 'stand' | 'headset';
-
-export const MIC_MODES: {
-  id: MicMode;
-  label: string;
-  /** 界面上的用法说明（一行） */
-  usage: string;
-  en: string;
-}[] = [
-  {
-    id: 'none',
-    label: '🚫 无（默认）',
-    usage: '不指定麦克风：提示词只写「开口唱、双手空着」，手部状态完全交给参考图。素材里手上有麦就保持手持，空手就是空手唱——姿势素材已经定死、不想被提示词改写时用这一档。',
-    en: 'The singer sings live on camera, mouth opening clearly on the lyrics; both hands stay empty and open, '
-      + 'doing nothing except the gesture described below',
-  },
-  {
-    id: 'hand',
-    label: '🎤 手持',
-    usage: '手一直握住麦身、离嘴一拳；副歌可以把麦推开一点再拉回。手部动作受麦约束，八个档里最稳，适合快歌、特写、镜头贴脸的段落。',
-    en: 'The singer performs live into a handheld mic, mouth opening clearly on the lyrics, '
-      + 'one hand wrapped around the body of the mic, the cable falling out of frame, '
-      + 'the hand never leaving the mic and the mouth staying close to the grille on every line',
-  },
-  {
-    id: 'stand',
-    label: '🎙 支架',
-    usage: '直杆落地、麦夹与嘴齐平；人在架前后半步内小幅移动，双手可以空出来做手势。适合抒情慢歌、全景与需要交代全身的镜。素材最好换成「空手或扶架」的人物，否则会手里一支、架上一支。',
-    en: 'The singer performs live into a mic locked in a floor stand, the clip holding it at mouth height, '
-      + 'both hands free, she leans in to the grille on the held notes and rocks back a half step between lines, '
-      + 'the stand staying planted in the same spot for the whole shot and never sliding or tipping',
-  },
-  {
-    id: 'headset',
-    label: '🎧 耳麦',
-    usage: '细杆麦贴嘴角、双手完全空出来，能做手势、整衣、拨发。代价是脸侧多一根杆，特写要用三分之二侧脸避开发丝；素材必须是「耳麦」或双手下垂的人物。',
-    en: 'The singer performs live into a fitted headset mic, the thin boom riding at the corner of the mouth, '
-      + 'both hands completely free, the boom never crossing the eyes or the line of the lips',
-  },
-];
-
-export const micLine = (mode: MicMode = 'none'): string =>
-  (MIC_MODES.find((m) => m.id === mode) || MIC_MODES[0]).en;
-
-/** 把 {mic} 占位符换成所选档位（默认「无」＝只写开口唱，手部交给参考图）。
- *  老模板里写死的是「handheld mic」那句，这里一并替掉，兼容没有占位符的旧节点数据。 */
-export function applyMic(tpl: string, mode: MicMode = 'none'): string {
-  const line = micLine(mode);
-  if (tpl.includes('{mic}')) return tpl.replace(/\{mic\}/g, line);
-  return tpl
-    .replace(/The singer performs live into a handheld mic, mouth opening clearly on the lyrics, weight shifting with the beat\.?/gi, line)
-    .replace(/She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat,?/gi, line);
-}
 
 /** 舞台画布可选的模型链：四条都支持「图1 人物 + 图2 舞台 + 音频驱动口型」，差别只在步数与耗时 */
 export type StageChain = {
@@ -207,14 +167,13 @@ export function planStageBeats(
   actionCat = STAGE_ACTION_CAT,
   useActs = true,
   useProps = true,
-  micMode: MicMode = 'none',
 ): { act: ActionTemplate | null; prop: StageProp | null }[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const actRand = motionRand(seed + 4409);
   const propRand = motionRand(seed + 9137);
   const actFlags = useActs ? spacedFlags(count, actRand, 0) : Array.from({ length: count }, () => false);
   const propFlags = useProps ? spacedFlags(count, propRand, 1 + Math.floor(propRand() * 2)) : Array.from({ length: count }, () => false);
-  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat, micMode) : [];
+  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat) : [];
   const props = useProps ? planStageProps(count, seed) : Array.from({ length: count }, () => null);
   let ai = 0;
   return Array.from({ length: count }, (_, i) => ({
@@ -224,9 +183,9 @@ export function planStageBeats(
 }
 
 /** 排 n 镜的动作：一轮内每个动作用一次，相邻两镜不撞招（与场景×动作画布同一套规则） */
-export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT, micMode: MicMode = 'none'): ActionTemplate[] {
+export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT): ActionTemplate[] {
   const count = Math.max(1, Math.floor(n) || 1);
-  const pool = actionsForStage(actionCat, micMode);
+  const pool = actionsForStage(actionCat);
   if (!pool.length) return [];
   if (pool.length === 1) return Array.from({ length: count }, () => pool[0]);
   const rand = motionRand(seed + 5813);
@@ -247,9 +206,8 @@ export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTI
 }
 
 /** 舞台池：把依赖麦架的动作按档位剔掉（麦克风不是「支架」时「扶麦架」根本演不出来） */
-export function actionsForStage(actionCat = STAGE_ACTION_CAT, micMode: MicMode = 'none'): ActionTemplate[] {
-  const pool = actionsOf(actionCat || STAGE_ACTION_CAT);
-  return micMode === 'stand' ? pool : pool.filter((a) => !a.needsMic);
+export function actionsForStage(actionCat = STAGE_ACTION_CAT): ActionTemplate[] {
+  return actionsOf(actionCat || STAGE_ACTION_CAT);
 }
 
 /** 单镜重抽动作：避开本镜原动作，也尽量避开同片已用过的 */
@@ -258,9 +216,8 @@ export function rerollStageAction(
   usedIds: string[],
   avoidId: string,
   actionCat = STAGE_ACTION_CAT,
-  micMode: MicMode = 'none',
 ): ActionTemplate | null {
-  const pool = actionsForStage(actionCat, micMode);
+  const pool = actionsForStage(actionCat);
   if (!pool.length) return null;
   const rand = motionRand(seed);
   const fresh = pool.filter((a) => a.id !== avoidId && !usedIds.includes(a.id));
@@ -315,7 +272,7 @@ export const DEFAULT_STAGE_PROMPT =
   + 'Reference image 2 defines the whole venue and is the only environment of this shot: copy its architecture, ceiling, '
   + 'backdrop and LED wall, truss and lighting rig, stage floor, barrier and the audience exactly as they appear, '
   + 'place the singer inside that venue at its own scale and perspective, and never reuse the background, room or setting of Reference image 1. '
-  + '{mic}. '
+  + '{hands} '
   + 'Behind the singer the live band is clearly playing on the same stage: the drummer striking the kit with both arms, '
   + 'the guitarist strumming, bass and keys moving with the tempo, their bodies working while their faces stay soft and angled away from the lens so only the singer reads sharp. '
   + '{story} '
@@ -327,14 +284,14 @@ export const DEFAULT_STAGE_PROMPT =
  *  场地不再靠 ref_image_2（H3 ref2v 不会照抄场景），而是要求模型守住这张合成图里的场地。
  *  ⚠ 这里曾经写死「guitar and mic stand」和「sings live into the mic and plays the guitar」，
  *  背景合成是默认路径，等于每一镜都在给人物塞一把吉他和一个麦架——人物素材本来空手，也会凭空长出来。
- *  现在改成只锁人 + 锁场地，麦由 {mic} 档位决定。 */
+ *  现在改成只锁人 + 锁场地，不写任何麦（麦克风交给参考图，提示词里越少提越好）。 */
 export const DEFAULT_STAGE_PROMPT_COMP =
   'Reference image 1 is this shot: keep the same singer — the same face, hair, outfit and silhouette — '
   + 'and keep the venue exactly as it is: the arena architecture, the audience ring with light sticks, '
   + 'the truss and the row of stage lights behind her, and the glossy stage floor. '
   + 'Do not replace, redesign or relocate the venue; never turn it into a black studio or an empty backdrop. '
   + 'Add nothing to the frame that is not already in Reference image 1. '
-  + '{mic}. '
+  + '{hands} '
   + 'Weight and head moving with the beat, stage haze drifting, the crowd lights twinkling. '
   + '{story} '
   + '{motion} '

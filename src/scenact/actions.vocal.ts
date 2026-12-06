@@ -42,6 +42,6 @@ export const ACTIONS_VOCAL: ActionTemplate[] = [
     en: 'starts upright with the hands loose and the weight even; the chest eases forward a short distance as the phrase opens, the hips staying back over the feet; the face comes closer to the lens and the eyes hold it; the hands stay where they are; the torso eases back on the next line; no actual step is taken, feet planted throughout' },
   { id: 'vo-toe-tap', cat: 'vocal', name: '单脚点地', text: '脚尖点地打拍，重心不挪',
     en: 'starts with the weight on one leg and the hands loose; the free foot lifts at the toe and taps the floor once per beat, the heel staying up; the knee flexes slightly with each tap and the hem swings; the upper body stays calm and the shoulder line level; the foot sets down flat at the end of the phrase; face stays on camera the whole time' },
-  { id: 'vo-stand-touch', cat: 'vocal', needsMic: true, name: '扶麦架', text: '一手扶住麦架，侧身对着架唱',
-    en: 'starts side-on to a floor mic stand with the mic clipped at mouth height; the near hand comes up and wraps the stand just under the clip; the body leans a half step in against the stand and the head turns to camera; the stand stays planted and does not slide; the hand slides down the pole and lets go at the end of the line; turns square to the lens, feet inside the same spot' },
+  { id: 'vo-tuck-hair', cat: 'vocal', name: '拢耳后碎发', text: '抬手把耳边的碎发拢到耳后',
+    en: 'starts with the head slightly tilted and the hands low; the near hand rises along the side of the face and the fingers sweep a loose strand of hair back behind the ear; the wrist stays soft and the elbow stays low, the forearm crossing no higher than the jaw; the hand settles back down to where it started; the eyes stay on the lens and the mouth keeps shaping the words' },
 ];

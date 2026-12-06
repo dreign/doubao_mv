@@ -34,8 +34,6 @@ export type ActionTemplate = {
   text: string;
   /** 写进提示词的英文动作句：单发动作 + 力的路径 + 身体或环境的反作用 */
   en: string;
-  /** 依赖麦克风支架的动作（如「扶麦架」）：麦克风档位不是「支架」时从候选池里剔掉 */
-  needsMic?: boolean;
 };
 
 export type Category = { id: string; name: string; emoji: string; tip: string };
