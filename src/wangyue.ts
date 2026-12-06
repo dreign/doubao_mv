@@ -348,7 +348,7 @@ export const DEFAULT_STAGE_PROMPT_WANGYUE =
   + 'practical accent lights only where the setting would actually have them. '
   + 'High micro-contrast, crisp local detail in stone, metal, wood and fabric; clear air in the near and middle distance, '
   + 'atmospheric haze kept in the far background only, never a soft wash over the whole frame. '
-  + 'She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat, '
+  + '{mic}, '
   + 'hair, sleeves and hem lifting in the moving air. '
   + 'Camera: slow low-angle wide lens, extreme depth, the environment reading huge behind her, '
   + 'gentle push-in, no whip pans, no dutch angle. '

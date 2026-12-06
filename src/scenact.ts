@@ -26,6 +26,7 @@ import { SCENES_EARTH } from './scenact/scenes.earth';
 import { SCENES_LANDMARK } from './scenact/scenes.landmark';
 import { SCENES_URBAN } from './scenact/scenes.urban';
 import { ACTIONS_DANCE } from './scenact/actions.dance';
+import { ACTIONS_VOCAL } from './scenact/actions.vocal';
 import { ACTIONS_MARTIAL } from './scenact/actions.martial';
 import { ACTIONS_XIANXIA } from './scenact/actions.xianxia';
 import { ACTIONS_HERO } from './scenact/actions.hero';
@@ -41,7 +42,7 @@ export const SCENE_TEMPLATES: SceneTemplate[] = [
 ];
 
 export const ACTION_TEMPLATES: ActionTemplate[] = [
-  ...ACTIONS_DANCE, ...ACTIONS_MARTIAL, ...ACTIONS_XIANXIA,
+  ...ACTIONS_VOCAL, ...ACTIONS_DANCE, ...ACTIONS_MARTIAL, ...ACTIONS_XIANXIA,
   ...ACTIONS_HERO, ...ACTIONS_CINEMA, ...ACTIONS_STAGE,
 ];
 
@@ -272,8 +273,19 @@ const MOVE_EN: Record<string, string> = {
     + 'then at the midpoint the image cuts hard, one frame to the next, to a tight close framing of the performer — '
     + 'no fade, no dissolve, no whip, no blended frames; the same stage light and the same wardrobe on both sides of the cut, '
     + 'the lyric running on unbroken. Exactly one cut in the whole clip.',
-  荷兰倾斜: 'The frame is held in a strong Dutch tilt throughout the shot, the horizon slanting across the image at a clear angle, '
-    + 'the subject still upright and centred toward the lens, the tilt rock steady from first frame to last.',
+  荷兰倾斜: 'The frame holds a Dutch tilt for the first part of the shot, the horizon slanting across the image at a clear angle, '
+    + 'then the horizon eases back to level on the final beat; the performer stays upright and centred toward the lens throughout, '
+    + 'and the tilt itself never shakes.',
+  // 演唱主力四镜（英文）：只做「让脸被看清 / 让背景被看见」，幅度都在中档以内
+  缓拉揭示: 'The camera pulls back from a medium close-up at slow speed, revealing the whole stage and the space behind the performer, '
+    + 'the performer staying centred and slightly low in frame.',
+  半弧环绕: 'The camera arcs about thirty degrees around the performer at slow speed, the background sliding into parallax while the body barely turns.',
+  平行横移: 'The camera trucks laterally at slow speed and keeps the same distance, the performer pinned on a third of the frame while the background scrolls past like a handscroll.',
+  摇臂上升: 'The camera cranes up slowly from waist height and tilts slightly upward, the performer going from filling the frame to standing inside a vast space.',
+  后拉带升: 'The camera pulls back and cranes up at the same time at slow speed, the performer growing smaller as the surrounding space and the overhead rig come in, settling on the last beat.',
+  静止凝视: 'The camera is locked off completely: nothing moves but the performer’s breath, one blink and drifting strands of hair, particles falling slowly through the light.',
+  前景掠过: 'The camera barely moves while a foreground element — a rail, a gauze curtain, heads and shoulders in the crowd — slides slowly across the frame, adding depth and a live feel.',
+  环绕缓推: 'The camera pushes in slowly while arcing a little, the performer staying dead centre as the face grows in frame.',
 };
 
 /** 把中文运镜对象翻成英文（按景别/机位/运动的原文反查 name）。

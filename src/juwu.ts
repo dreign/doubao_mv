@@ -632,7 +632,7 @@ export const DEFAULT_STAGE_PROMPT_JUWU =
   + 'Keep her hairstyle, her outfit and her overall silhouette exactly as in Reference image 1 — only the camera moves, never redesign her clothes, hair or body. '
   + 'The environment is the one already in Reference image 1: the same mountain, the same water, the same sky, the same light, seen from the same place. '
   + 'Do not replace it, do not add new buildings, do not change the time of day. '
-  + 'She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat, '
+  + '{mic}, '
   + 'hair and hem lifting in the moving air, correct contact shadow where she meets the ground. '
   + 'Camera: cinematic wide lens with extreme depth, the environment reading huge behind her, '
   + '{motion} '

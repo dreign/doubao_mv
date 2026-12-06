@@ -10,14 +10,67 @@
  * 这样观众荧光棒、舞台烟雾、冷焰火之类的元素才会成为点缀，而不是每镜都堆满。
  */
 
-import { motionRand, shuffle } from './motion';
+import { motionRand, shuffle, MOTION_MOVE, type Motion } from './motion';
 import { actionsOf } from './scenact';
 import type { ActionTemplate } from './scenact/meta';
 
 export type StageProp = { id: string; name: string; en: string };
 
-/** 舞台画布的动作只有一个类别：舞蹈律动（其余五类只在场景×动作画布用） */
-export const STAGE_ACTION_CAT = 'dance';
+/** 舞台画布默认动作类别＝歌手身段（微动作）；
+ *  舞蹈律动仍在池里，想拍副歌爆点的那几镜可以在界面上切过去 */
+export const STAGE_ACTION_CAT = 'vocal';
+
+/* ───────────── 麦克风档位 ─────────────
+ * 关键前提：H3 以合成后的图1 为画面先验。人物素材本身是「手持麦」抠像时，
+ * 提示词写「stand mic」也压不住——模型会沿用参考图里的手与麦，结果手里一支、架上一支。
+ * 所以这里的 usage 必须写清「素材也得对」，界面直接把它显示出来。 */
+export type MicMode = 'hand' | 'stand' | 'headset';
+
+export const MIC_MODES: {
+  id: MicMode;
+  label: string;
+  /** 界面上的用法说明（一行） */
+  usage: string;
+  en: string;
+}[] = [
+  {
+    id: 'hand',
+    label: '🎤 手持',
+    usage: '手一直握住麦身、离嘴一拳；副歌可以把麦推开一点再拉回。手部动作受麦约束，八个档里最稳，适合快歌、特写、镜头贴脸的段落。',
+    en: 'The singer performs live into a handheld mic, mouth opening clearly on the lyrics, '
+      + 'one hand wrapped around the body of the mic, the cable falling out of frame, '
+      + 'the hand never leaving the mic and the mouth staying close to the grille on every line',
+  },
+  {
+    id: 'stand',
+    label: '🎙 支架',
+    usage: '直杆落地、麦夹与嘴齐平；人在架前后半步内小幅移动，双手可以空出来做手势。适合抒情慢歌、全景与需要交代全身的镜。素材最好换成「空手或扶架」的人物，否则会手里一支、架上一支。',
+    en: 'The singer performs live into a mic locked in a floor stand, the clip holding it at mouth height, '
+      + 'both hands free, she leans in to the grille on the held notes and rocks back a half step between lines, '
+      + 'the stand staying planted in the same spot for the whole shot and never sliding or tipping',
+  },
+  {
+    id: 'headset',
+    label: '🎧 耳麦',
+    usage: '细杆麦贴嘴角、双手完全空出来，能做手势、整衣、拨发。代价是脸侧多一根杆，特写要用三分之二侧脸避开发丝；素材必须是「耳麦」或双手下垂的人物。',
+    en: 'The singer performs live into a fitted headset mic, the thin boom riding at the corner of the mouth, '
+      + 'both hands completely free, the boom never crossing the eyes or the line of the lips',
+  },
+];
+
+export const micLine = (mode: MicMode = 'hand'): string =>
+  (MIC_MODES.find((m) => m.id === mode) || MIC_MODES[0]).en;
+
+/** 把 {mic} 占位符换成所选档位。
+ *  老模板里写死的是「handheld mic」那句，这里一并替掉，兼容没有占位符的旧节点数据。 */
+export function applyMic(tpl: string, mode: MicMode = 'hand'): string {
+  const line = micLine(mode);
+  if (tpl.includes('{mic}')) return tpl.replace(/\{mic\}/g, line);
+  if (mode === 'hand') return tpl;
+  return tpl
+    .replace(/The singer performs live into a handheld mic, mouth opening clearly on the lyrics, weight shifting with the beat\.?/gi, line)
+    .replace(/She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat,?/gi, line);
+}
 
 /** 舞台画布可选的模型链：四条都支持「图1 人物 + 图2 舞台 + 音频驱动口型」，差别只在步数与耗时 */
 export type StageChain = {
@@ -145,7 +198,7 @@ export function planStageProps(n: number, seed: number): (StageProp | null)[] {
 export function planStageBeats(
   n: number,
   seed: number,
-  actionCat = 'dance',
+  actionCat = STAGE_ACTION_CAT,
   useActs = true,
   useProps = true,
 ): { act: ActionTemplate | null; prop: StageProp | null }[] {
@@ -164,7 +217,7 @@ export function planStageBeats(
 }
 
 /** 排 n 镜的动作：一轮内每个动作用一次，相邻两镜不撞招（与场景×动作画布同一套规则） */
-export function planStageActions(n: number, seed: number, actionCat = 'dance'): ActionTemplate[] {
+export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT): ActionTemplate[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const pool = actionsOf(actionCat);
   if (!pool.length) return [];
@@ -191,7 +244,7 @@ export function rerollStageAction(
   seed: number,
   usedIds: string[],
   avoidId: string,
-  actionCat = 'dance',
+  actionCat = STAGE_ACTION_CAT,
 ): ActionTemplate | null {
   const pool = actionsOf(actionCat);
   if (!pool.length) return null;
@@ -204,9 +257,26 @@ export function rerollStageAction(
 
 /** 本镜舞台段落（英文）：一个动作 + 可选的现场道具；两样都没有就返回空（提示词里只靠模板的主唱句） */
 export function stageBeatEn(act: ActionTemplate | undefined | null, prop: StageProp | null): string {
-  const a = act ? `Action on stage: ${act.en}` : '';
-  const p = prop ? ` Live detail: ${prop.en}.` : '';
+  const a = act ? `Action on stage: ${act.en}.` : '';
+  const p = prop ? `Live detail: ${prop.en}.` : '';
   return `${a}${p}`.trim();
+}
+
+/** 巨物 / 望月 / 融合的舞台里没有观众、没有乐队、没有台口：
+ *  这几条依赖人群与乐队的运动会让模型硬画一堵人墙，换成同义的「空场版」。 */
+const EMPTY_STAGE_MOVE: Record<string, string> = {
+  摇臂横掠: '摇臂从人物一侧缓慢升起并横移到另一侧，扫过整片空场后落到人物身上',
+  台口环绕: '镜头沿人物前方的弧线缓缓绕行，把人物与身后的巨构空间串在同一画面里',
+  观众推进: '镜头从略低处缓慢向人物推进，前景的空气与浮尘掠过画面',
+  前景掠过: '镜头几乎不动，前景的石栏、纱幔或薄雾极缓慢地划过画面',
+};
+
+export function emptyStageMotion(m: Motion): Motion {
+  const mv = m.label.split(' · ')[1] || '';
+  const piece = MOTION_MOVE.find((p) => p.name === mv);
+  const swap = EMPTY_STAGE_MOVE[mv];
+  if (!piece || !swap) return m;
+  return { ...m, text: m.text.replace(piece.text, swap), move: swap };
 }
 
 /** 舞台画布默认提示词（全英文，按 02 §0：中文会被 H3 当台词念出来）。
@@ -217,7 +287,7 @@ export const DEFAULT_STAGE_PROMPT =
   + 'Reference image 2 defines the whole venue and is the only environment of this shot: copy its architecture, ceiling, '
   + 'backdrop and LED wall, truss and lighting rig, stage floor, barrier and the audience exactly as they appear, '
   + 'place the singer inside that venue at its own scale and perspective, and never reuse the background, room or setting of Reference image 1. '
-  + 'The singer performs live into a handheld mic, mouth opening clearly on the lyrics, weight shifting with the beat. '
+  + '{mic}. '
   + 'Behind the singer the live band is clearly playing on the same stage: the drummer striking the kit with both arms, '
   + 'the guitarist strumming, bass and keys moving with the tempo, their bodies working while their faces stay soft and angled away from the lens so only the singer reads sharp. '
   + '{story} '

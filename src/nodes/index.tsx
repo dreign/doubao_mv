@@ -42,8 +42,8 @@ import {
 } from '../voiceover';
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
-  planStageActions, planStageBeats, rerollStageAction, stageBeatEn,
-  type StageProp,
+  planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
+  MIC_MODES, applyMic, type MicMode, type StageProp,
 } from '../stagecanvas';
 
 const SECTION_COLOR: Record<string, string> = {
@@ -2023,7 +2023,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [showLib, setShowLib] = useState(true);
   /** 场景×动作画布：只在这些类别里随机（空＝全池随机） */
   const [sceneCat, setSceneCat] = useState<string>(String(nodeData?.sceneCat || ''));
-  const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat ?? (stage ? 'dance' : '')));
+  const [actionCat, setActionCat] = useState<string>(String(nodeData?.actionCat || (stage ? STAGE_ACTION_CAT : '')));
+  /** 舞台画布：麦克风档位（手持 / 支架 / 耳麦）。只改唱歌那句，不动场景与运镜 */
+  const [micMode, setMicMode] = useState<MicMode>((nodeData?.micMode === 'stand' || nodeData?.micMode === 'headset') ? nodeData.micMode : 'hand');
   /** 舞台画布：两类元素各自是否入镜（不勾＝全程不出现），都默认勾上 */
   const [stageActsOn, setStageActsOn] = useState(nodeData?.stageActsOn !== false);
   const [stagePropsOn, setStagePropsOn] = useState(nodeData?.stagePropsOn !== false);
@@ -2262,7 +2264,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
-    const stageBeats = stage ? planStageBeats(n, planSeed, STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
+    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
     // 口播画布：中景半身 / 全景全身 / 产品特写 三档轮换，第 1 镜必半身
     const voPlans = voice ? planVoiceShots(n, planSeed, !!prodRef, voBgOn, voKindMode) : [];
     // 口播画布「随机换背景」：按时间种子逐镜发一条场景（相邻不撞，池子用完才回环）
@@ -2282,7 +2284,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const prop: StageProp | null = stageBeats[i]?.prop || null;
       const vo = voPlans[i];
       const voScene = voScenePlans[i];
-      const m = voice ? (vo?.motion || motions[i]) : sceneAct ? sceneMotion(motions[i], pair?.sceneId) : motions[i];
+      const m0 = voice ? (vo?.motion || motions[i]) : sceneAct ? sceneMotion(motions[i], pair?.sceneId) : motions[i];
+      // 巨物/望月/融合的场地里没人也没乐队：把依赖人群的机位运动换成空场版，避免提示词自相矛盾
+      const m = stage && stageBgMode !== 'ref' ? emptyStageMotion(m0) : m0;
       // 双人版：镜1图1、镜2图2、镜3图1…依次交替，随后每镜可手动改
       const person: 1 | 2 = duo ? (i % 2 === 0 ? 1 : 2) : 1;
       // 口播画布：场景句写进 {story} 的最前面（英文，H3 会把中文当台词念）。
@@ -2591,7 +2595,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 按当前复选框重排整片：勾掉的那类元素直接清空；区间、种子、运镜不动 */
   const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0) => {
     if (!stage || !shots.length) return;
-    const plan = planStageBeats(shots.length, seed >>> 0, STAGE_ACTION_CAT, actsOn, propsOn);
+    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn);
     const next = shots.map((s, i) => ({ ...s, ...applyStageBeat(s, plan[i]?.act || null, plan[i]?.prop || null) }));
     setShots(next);
     persist({ shots: next });
@@ -2602,7 +2606,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (!shots.length || !stage) return;
     const slots = shots.map((s, i) => (s.actionId ? i : -1)).filter((i) => i >= 0);
     if (!slots.length) return;
-    const acts = planStageActions(slots.length, freshSeed(), STAGE_ACTION_CAT);
+    const acts = planStageActions(slots.length, freshSeed(), actionCat || STAGE_ACTION_CAT);
     const byIdx = new Map<number, ActionTemplate>();
     slots.forEach((idx, k) => { if (acts[k]) byIdx.set(idx, acts[k]); });
     const next = shots.map((s, i) => (byIdx.has(i) ? { ...s, ...applyStageAct(s, byIdx.get(i)!) } : s));
@@ -2615,7 +2619,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot || !stage || !shot.actionId) return;
     const used = shots.filter((_, i) => i !== idx).map((s) => s.actionId || '');
-    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', STAGE_ACTION_CAT);
+    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || STAGE_ACTION_CAT);
     if (!act) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyStageAct(s, act) } : s));
     setShots(next);
@@ -3018,6 +3022,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         setShots(list);
         persist({ shots: list });
       }
+
+      // 麦克风档位：舞台五条分支的模板里都留了 {mic}（旧模板是 handheld 那句），
+      // 统一在这里替换一次，免得每个分支各写一遍
+      if (stage) submitPrompt = applyMic(submitPrompt, micMode);
 
       const { runId } = await api.runWorkflow({
         workflowId,
@@ -3563,7 +3571,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           )}
           <div className="bot-stat" style={{ marginTop: 8 }}>
             {sceneAct && <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>}
-            {stage ? <span>动作 舞蹈律动 {countActions(STAGE_ACTION_CAT)}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}
+            {stage ? <span>动作 歌手身段+舞蹈 {countActions('vocal') + countActions('dance')}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}
             {stage && <span>道具 {STAGE_PROPS.length}</span>}
             {stage && <span className="bot-stat-hi">动作 / 道具均隔 2~3 镜一次</span>}
             {sceneAct && <span>组合 {SCENE_ACTION_COMBOS}</span>}
@@ -3656,8 +3664,25 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
               )}
               {styleSection}
+              <div className="lib-head mt8">🎤 麦克风（手怎么拿麦，决定能排哪些动作）</div>
+              <div className="lib-chips">
+                {MIC_MODES.map((m) => (
+                  <button key={m.id} className={`bot-chip${micMode === m.id ? ' on' : ''}`} disabled={busy}
+                    title={m.usage}
+                    onClick={() => { setMicMode(m.id); persist({ micMode: m.id }); }}>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <div className="muted tiny-text mt4" style={{ whiteSpace: 'pre-wrap' }}>
+                {MIC_MODES.find((m) => m.id === micMode)?.usage}
+              </div>
+              <div className="muted tiny-text mt4">
+                换档只改提示词里「怎么唱麦」那一句，不动场景与运镜；<b>但人物素材要先对上</b>——
+                H3 认合成后的图1，手里有麦的素材配「支架」会变成手里一支、架上一支。
+              </div>
               <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
-              <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞蹈动作；不勾＝全程只有演唱律动，不排动作">
+              <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞台动作；不勾＝全程只有演唱律动，不排动作">
                 <input type="checkbox" checked={stageActsOn}
                   onChange={(e) => {
                     const v = e.target.checked;
@@ -3665,8 +3690,34 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                     persist({ stageActsOn: v });
                     if (shots.length) replanStage(v, stagePropsOn);
                   }} />
-                💃 舞蹈律动（{countActions(STAGE_ACTION_CAT)} 条）
+                {actionCat === 'dance' ? '💃 舞蹈律动' : actionCat === 'vocal' ? '🎙 歌手身段' : '🎭 舞台动作'}（{countActions(actionCat || undefined)} 条）
               </label>
+              <div className="lib-chips">
+                {['vocal', 'dance'].map((id) => {
+                  const c = ACTION_CATEGORIES.find((x) => x.id === id);
+                  if (!c) return null;
+                  return (
+                    <button key={id} className={`bot-chip${actionCat === id ? ' on' : ''}`} disabled={busy}
+                      title={`${c.tip}（选它＝动作只在这一类里抽，已排镜头会按新类别重排）`}
+                      onClick={() => {
+                        setActionCat(id);
+                        persist({ actionCat: id });
+                        if (shots.length) replanStage(stageActsOn, stagePropsOn);
+                      }}>
+                      {c.emoji} {c.name} {countActions(id)}
+                    </button>
+                  );
+                })}
+                <button className={`bot-chip${actionCat ? '' : ' on'}`} disabled={busy}
+                  title="两类混着抽：微动作与舞蹈都可能出现"
+                  onClick={() => {
+                    setActionCat('');
+                    persist({ actionCat: '' });
+                    if (shots.length) replanStage(stageActsOn, stagePropsOn);
+                  }}>
+                  🌐 两类混抽 {countActions('vocal') + countActions('dance')}
+                </button>
+              </div>
               <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一件现场道具（荧光棒、舞台烟雾、冷焰火…）；不勾＝全程干净舞台">
                 <input type="checkbox" checked={stagePropsOn}
                   onChange={(e) => {
@@ -3717,14 +3768,16 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="muted tiny-text mt4">
             {stage ? (
               <>
-                规则：每镜固定 <b>一套演唱会运镜</b>（含<b>跳切</b>与<b>荷兰倾斜</b>两条）；
-                跳切＝同一场内硬切一次、从松景直接跳到紧景，模型不保证每次都真切（实测一部分会做成快速推近），
-                不满意就点该镜 🎲 重抽一条再跑；荷兰倾斜＝画面整体斜着端、整镜不抖。
-                这两条都会自动改写模板里「单镜不切」「不要倾斜」的约束，不用手改提示词。<b>舞蹈动作</b>和<b>现场道具</b>要在上面的复选框里勾上才会<b>随机入境</b>，
-                而且是<b>隔 2~3 镜才来一次</b>，不是每镜都有——大部分镜只有主唱在唱，偶尔一镜起一个舞步，
-                再隔几镜来一件道具。道具第一件落在镜2或镜3，动作与道具的间隔相位错开，
-                四种镜头（只有动作 / 只有道具 / 都有 / 都没有）都会出现；两个都勾掉就是纯演唱版。
-                动作只用<b>舞蹈律动</b>池，一轮内不重复、相邻两镜不撞招。
+                规则：每镜固定 <b>一套演唱运镜</b>——主力是<b>缓拉揭示、半弧环绕、平行横移、环绕缓推</b>，
+                段落收尾用<b>摇臂上升、后拉带升</b>，留白用<b>静止凝视</b>，现场感用<b>前景掠过</b>。
+                <b>跳切已摘掉</b>（整片本来就每 8 秒一硬切，镜内再切一次等于 4 秒一刀，模型也做不到真切点）；
+                <b>荷兰倾斜</b>降为低频（约 1/8 镜次），只在前半段斜、末拍回正，不再整镜斜着端。
+                这两条都会自动改写模板里「单镜不切」「不要倾斜」的约束，不用手改提示词。
+                <b>舞台动作</b>和<b>现场道具</b>要在上面的复选框里勾上才会<b>随机入境</b>，
+                而且是<b>隔 2~3 镜才来一次</b>，不是每镜都有——大部分镜只有主唱在唱。
+                动作默认只用<b>歌手身段</b>（18 条微动作：闭眼收声、抬眼直视、重心左右换、手指打拍…），
+                脚不离地、手不离麦；想要副歌爆点可以切到<b>舞蹈律动</b>，或两类混抽。
+                <b>麦克风</b>手持 / 支架 / 耳麦三档只改「怎么唱麦」那一句。
                 人物始终是图1那张脸，站在图2的舞台上唱，身后乐队一直在演奏（乐手只做虚化背景，不抢脸）。
                 {shots.length ? ' 勾选变化会立刻重排已排镜头；只想换动作就点「🎲 重排动作」。' : ' 选好勾选再点「拆镜并排动作+道具」。'}
               </>
@@ -3741,7 +3794,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="row gap8 mt8">
             <button className="btn" onClick={() => setShowLib((v) => !v)}
               title="按类别列出全部模板：点任意一条名字，提示条会给出中文描述与写进提示词的英文">
-              {showLib ? '▾ 收起模板库' : stage ? `▸ 展开模板库（舞蹈律动 ${countActions(STAGE_ACTION_CAT)} / 道具 ${STAGE_PROPS.length}）` : `▸ 展开模板库（${SCENE_TEMPLATES.length} 场景 / ${ACTION_TEMPLATES.length} 动作）`}
+              {showLib ? '▾ 收起模板库' : stage ? `▸ 展开模板库（歌手身段+舞蹈 ${countActions('vocal') + countActions('dance')} / 道具 ${STAGE_PROPS.length}）` : `▸ 展开模板库（${SCENE_TEMPLATES.length} 场景 / ${ACTION_TEMPLATES.length} 动作）`}
             </button>
             {showLib && <span className="muted tiny-text">点名字看中文描述 + 英文提示词</span>}
           </div>
@@ -3765,8 +3818,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   ))}
                 </>
               )}
-              <div className="lib-head mt8">💃 动作 {stage ? countActions(STAGE_ACTION_CAT) : ACTION_TEMPLATES.length} 个（每个都带脸）· {stage ? '只有舞蹈律动' : '按类别'}</div>
-              {(stage ? ACTION_CATEGORIES.filter((c) => c.id === STAGE_ACTION_CAT) : ACTION_CATEGORIES).map((c) => (
+              <div className="lib-head mt8">🎙 动作 {stage ? countActions('vocal') + countActions('dance') : ACTION_TEMPLATES.length} 个（每个都带脸）· {stage ? '歌手身段 + 舞蹈律动' : '按类别'}</div>
+              {(stage ? ACTION_CATEGORIES.filter((c) => c.id === 'vocal' || c.id === 'dance') : ACTION_CATEGORIES).map((c) => (
                 <div key={c.id}>
                   <div className="muted tiny-text mt4">{c.emoji} <b>{c.name}</b>（{countActions(c.id)}）· {c.tip}</div>
                   <div className="lib-list">

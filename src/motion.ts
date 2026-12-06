@@ -17,6 +17,8 @@ export type Piece = {
   tags?: MotionStyle[];
   /** 适配的景别下标区间（0 大特写 … 7 大全景），用来挡掉「面部特写 + 贴地机位」这类怪组合 */
   sizeBand?: [number, number];
+  /** 低频项：整片只偶尔出现（约为其它项 1/8），用于荷兰倾斜这类「点缀型」运镜 */
+  rare?: boolean;
 };
 
 export const MOTION_STYLES: { id: MotionStyle; label: string; tip: string }[] = [
@@ -98,11 +100,20 @@ export const MOTION_MOVE: Piece[] = [
   { name: '追光跟随', text: '追光跟着人物走，镜头同步缓慢跟随，人物始终在光柱里', lv: 1, tags: ['concert'], sizeBand: [2, 7] },
   { name: '观众推进', text: '镜头从观众席高度缓慢向舞台推进，人群的头肩在前景掠过', lv: 1, tags: ['concert'], sizeBand: [4, 7] },
   { name: '甩镜落拍', text: '镜头快速甩向人物，落定在拍点上', lv: 2, tags: ['concert'], sizeBand: [2, 6] },
-  // 跳切：同一场内切一次（不是切到别的镜头），松取景 → 紧取景，人物动作与口型跨切点连续。
-  // 只给演唱会/舞台用，且不进「稳」档——要实现真的切点，模型需要一点运动幅度。
-  { name: '跳切', text: '同一场内做一次硬跳切：先给较松的取景，在拍点上直接跳到更紧的同轴取景，切点两侧人物姿态与口型连续，没有过渡、没有闪白、没有转场特效', lv: 1, tags: ['concert'], sizeBand: [2, 7] },
+  // 跳切已从池里摘掉：整片本来就是每镜一硬切，镜内再切一次等于 4 秒一刀，
+  // 而且视频模型没有「切点」概念，实测多数会做成快速推近。想要那个落差用「同轴急推」或拍同一场的两个景别。
+  // 演唱主力四镜：运动只服务「她在唱」和「背景被看见」，幅度全在中档以内
+  { name: '缓拉揭示', text: '镜头从半身近景极缓慢向后拉，逐渐把整座舞台与身后空间放出来，人物始终居中偏下', lv: 1, tags: ['concert', 'stage'], sizeBand: [1, 5] },
+  { name: '半弧环绕', text: '镜头沿三十度左右的弧线缓缓绕到人物侧前，人物几乎不转身，背景产生明显视差', lv: 1, tags: ['concert', 'stage'], sizeBand: [1, 7] },
+  { name: '平行横移', text: '镜头与人物保持同一距离水平横移，人物稳稳停在画面黄金分割位，背景像卷轴一样横向展开', lv: 1, tags: ['concert', 'stage'], sizeBand: [2, 7] },
+  { name: '摇臂上升', text: '机位从人物腰线高度缓慢升起并略微上仰，人物由占满画面变成站在巨大空间里', lv: 1, tags: ['concert', 'stage'], sizeBand: [2, 7] },
+  { name: '后拉带升', text: '镜头同时后拉并向上升，人物在画面里逐渐变小，四周空间与顶光一起进来，收在段落最后一拍', lv: 1, tags: ['concert'], sizeBand: [3, 7] },
+  { name: '静止凝视', text: '机位完全锁死不动，只有人物的呼吸、眨眼与发丝在动，背景粒子缓慢飘落', lv: 0, tags: ['concert', 'stage'] },
+  { name: '前景掠过', text: '镜头几乎不动，前景的栏杆、纱幔或观众头肩极缓慢地划过画面，制造纵深与现场感', lv: 1, tags: ['concert'], sizeBand: [3, 7] },
+  { name: '环绕缓推', text: '镜头一边缓慢推近一边小幅绕行，人物始终在画面中心，脸部比例逐渐加大', lv: 1, tags: ['concert', 'stage'], sizeBand: [0, 5] },
   // 荷兰式：画面整体倾斜的机位（不动镜头，只是斜着端）。倾斜量不写数字——H3 会把「四十五度」画成伪字幕。
-  { name: '荷兰倾斜', text: '荷兰式倾斜机位，画面整体明显倾斜，地平线斜穿画框，人物仍站在画面中央、正面对着镜头，倾斜在整镜里保持稳定不抖动', lv: 1, tags: ['concert'] },
+  // 低频项：整片 1~2 次出现在高能段，末段回正，不做整镜斜着端（连斜 8 秒观众会晕）。
+  { name: '荷兰倾斜', text: '荷兰式倾斜机位，前半段画面整体明显倾斜、地平线斜穿画框，人物仍站在画面中央正面对镜头，最后一个拍点缓缓回正到水平', lv: 1, tags: ['concert'], rare: true },
 ];
 
 export type Motion = { label: string; text: string; size: string; angle: string; move: string };
@@ -171,25 +182,34 @@ export function buildMotions(n: number, opt: { style: MotionStyle; energy: 0 | 1
   };
   // 机位与运动要跟着景别走：逐镜在「适配当前景别」的子集里抽，并避开上一镜用过的，
   // 这样「面部特写 + 背后侧机位」这种明显不搭的组合不会出现
-  const pickFor = (all: Piece[], sizeIdx: number, rand: () => number, prev: string) => {
+  const pickFor = (all: Piece[], sizeIdx: number, rand: () => number, avoid: string[], allowRare = false) => {
     const base = pool(all);
-    const fit = base.filter((p) => !p.sizeBand || (sizeIdx >= p.sizeBand[0] && sizeIdx <= p.sizeBand[1]));
-    const cand = (fit.length ? fit : base).filter((p) => p.name !== prev);
-    const use = cand.length ? cand : base;
+    const fitAll = base.filter((p) => !p.sizeBand || (sizeIdx >= p.sizeBand[0] && sizeIdx <= p.sizeBand[1]));
+    // 低频项（荷兰倾斜）：只有约 1/8 的镜头才放开，其余镜头看不见它
+    const fit = fitAll.filter((p) => allowRare || !p.rare);
+    // 除了上一镜，还避开最近三镜用过的，长片里同一套运镜不会连着来回撞
+    const spread = (arr: Piece[]) => {
+      const near = arr.filter((p) => !avoid.slice(-3).includes(p.name));
+      return near.length ? near : arr.filter((p) => p.name !== avoid[avoid.length - 1]);
+    };
+    const a1 = spread(fit);
+    const a2 = a1.length ? a1 : spread(fitAll);
+    const use = a2.length ? a2 : (fit.length ? fit : base);
     return use[Math.floor(rand() * use.length) % use.length];
   };
-  let prevAngle = '';
-  let prevMove = '';
+  const usedAngles: string[] = [];
+  const usedMoves: string[] = [];
   const angles: Piece[] = [];
   const moves: Piece[] = [];
   for (let i = 0; i < n; i++) {
     const sizeIdx = Math.max(0, MOTION_SIZE.indexOf(sizes[i]));
-    const a = pickFor(MOTION_ANGLE, sizeIdx, randA, prevAngle);
-    const m = pickFor(MOTION_MOVE, sizeIdx, randM, prevMove);
+    const a = pickFor(MOTION_ANGLE, sizeIdx, randA, [...usedAngles, '']);
+    const allowRare = randM() < 0.13;
+    const m = pickFor(MOTION_MOVE, sizeIdx, randM, [...usedMoves, ''], allowRare);
     angles.push(a);
     moves.push(m);
-    prevAngle = a.name;
-    prevMove = m.name;
+    usedAngles.push(a.name);
+    usedMoves.push(m.name);
   }
   return Array.from({ length: n }, (_, i) => {
     const s = sizes[i];
