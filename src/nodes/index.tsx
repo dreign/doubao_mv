@@ -25,11 +25,12 @@ import {
   VIDEO_STYLES, planVideoStyles, styleById, applyStyle, stripStyle,
 } from '../videostyle';
 import {
-  DEFAULT_STAGE_PROMPT_WANGYUE, buildWangyueSceneAvoid, WANGYUE_SCENES,
+  DEFAULT_STAGE_PROMPT_WANGYUE, buildWangyueBackdrop, WANGYUE_SCENES,
 } from '../wangyue';
 import {
   DEFAULT_STAGE_PROMPT_JUWU, buildJuwuSceneAvoid, JUWU_SCENES, JUWU_NEGATIVE,
 } from '../juwu';
+import { buildFusionSceneAvoid, FUSION_LINES } from '../fusion';
 import {
   speak, VOICES, SPEEDS, EMOTIONS, DEFAULT_VO_TEXT, buildInstruction, freshVoiceSeed,
   type VoiceGender, type VoiceSpeed, type VoiceEmotion,
@@ -1884,10 +1885,13 @@ type BotShot = {
   stageBase?: string;
   /** 合成图对应的素材指纹（人物|背景），不一致时重新合成（服务端按文件哈希还有一层缓存） */
   stageBaseSrc?: string;
-  /** 舞台画布「望月仙境」：本镜随机到的场景体系与拼好的场景描述 */
+  /** 舞台画布「望月仙境」：本镜随机到的场景体系、拼好的场景描述、生成出来的空背景图 / 合成图 */
   wkSceneId?: string;
   wkSceneName?: string;
   wkSceneText?: string;
+  wyBg?: string;
+  wyBase?: string;
+  wyBaseSrc?: string;
   /** 舞台画布「巨物仙境」：本镜拼出的元素组件场景 / 生成出来的空背景图 / 人物合成图 */
   jwSceneId?: string;
   jwSceneName?: string;
@@ -1895,6 +1899,13 @@ type BotShot = {
   jwuBg?: string;
   jwuBase?: string;
   jwuBaseSrc?: string;
+  /** 舞台画布「融合仙境」：本镜的主结构来源 / 混搭名 / 拼出的场景 / 空背景图 / 合成图 */
+  fuMainId?: string;
+  fuMixName?: string;
+  fuSceneText?: string;
+  fuBg?: string;
+  fuBase?: string;
+  fuBaseSrc?: string;
   /** 视频风格（场景×动作 / 舞台画布）：本镜锁定的风格 id 与中文名 */
   videoStyleId?: string;
   videoStyleName?: string;
@@ -2022,11 +2033,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
   const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
   /** 背景来源：ref＝用「🎨 背景参考图」强绑定（合成首帧）；wangyue＝望月仙境三条场景线逐镜随机；
-   *  juwu＝巨物仙境六条线：逐镜按时间因子把元素组件拼成一张空背景图，再把人物合成进去 */
-  const [stageBgMode, setStageBgMode] = useState<'ref' | 'wangyue' | 'juwu'>(
+   *  juwu＝巨物仙境六条线：逐镜按时间因子把元素组件拼成一张空背景图，再把人物合成进去；
+   *  fuse＝融合仙境：把两套库拆成同一套元素槽位，同一画面里跨世界观随机拼 */
+  const [stageBgMode, setStageBgMode] = useState<'ref' | 'wangyue' | 'juwu' | 'fuse'>(
     nodeData?.stageBgMode === 'wangyue' ? 'wangyue'
       : nodeData?.stageBgMode === 'juwu' ? 'juwu'
-        : 'ref',
+        : nodeData?.stageBgMode === 'fuse' ? 'fuse'
+          : 'ref',
   );
   /** 视频风格：styleOn 勾上才生效；styleId='auto' 走时间戳随机（前三镜不重样），其余为指定风格 */
   const [styleOn, setStyleOn] = useState(nodeData?.styleOn === true);
@@ -2842,15 +2855,53 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           : `${submitPrompt} ${VOICE_PRODUCT_BEAT}`;
       }
       if (stage && stageBgMode === 'wangyue') {
+        // 望月仙境：场景句 → 先出一张空景图（Qwen2.1-Turbo，1080P）→ 把人物抠出来合成进去 → 再交给视频模型。
+        // 之前是纯文字塞进视频提示词，模型只能把楼阁「画」成一个平面，材质与空间比例都撑不住（实测）。
         const prevId = shot.wkSceneId || (idx > 0 ? list[idx - 1]?.wkSceneId : undefined);
-        const wk = buildWangyueSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
-        submitImage2 = null;
-        submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_WANGYUE
-          .replace(/\{scene\}/g, wk.text)
-          .replace(/\{story\}/g, shot.story || '')
-          .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        const wk = buildWangyueBackdrop(Date.now() + idx * 7919 + shot.n * 131, prevId);
+        const srcKey = `${mainImage}|${wk.text}|${params.width}x${params.height}`;
+        let base = shot.wyBase && shot.wyBaseSrc === srcKey ? shot.wyBase : '';
+        let bgPath = shot.wyBg || '';
+        if (!base) {
+          try {
+            setNotice(`镜${shot.n} 望月仙境：正在生背景图（${wk.scene.cn}，1080P，约 30~60 秒）`);
+            if (!bgPath) {
+              const bg = await api.stageBackdrop({
+                prompt: wk.text, negative: JUWU_NEGATIVE,
+                seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'wybg',
+              });
+              bgPath = bg.path;
+            }
+            setNotice(`镜${shot.n} 望月仙境：背景图出来了，正在把人物合成进「${wk.scene.cn}」`);
+            const c = await api.stageComposite({
+              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              fgScale: 0.7,
+            });
+            base = c.path;
+          } catch (e: any) {
+            base = '';
+            bgPath = '';
+            setNotice(`镜${shot.n} 望月仙境没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
+          }
+        }
+        if (base) {
+          submitImage = base;
+          submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_JUWU
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        } else {
+          // 兜底：背景图没生成出来，就把场景句直接写进提示词，让 H3 自己搭（老路子）
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_WANGYUE
+            .replace(/\{scene\}/g, wk.text)
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        }
         list = list.map((s, i) => (i === idx
-          ? { ...s, wkSceneId: wk.scene.id, wkSceneName: wk.scene.cn, wkSceneText: wk.text }
+          ? {
+            ...s, wkSceneId: wk.scene.id, wkSceneName: wk.scene.cn, wkSceneText: wk.text,
+            wyBg: bgPath || undefined, wyBase: base || undefined, wyBaseSrc: base ? srcKey : undefined,
+          }
           : s));
         setShots(list);
         persist({ shots: list });
@@ -2910,6 +2961,58 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         persist({ shots: list });
       }
 
+      if (stage && stageBgMode === 'fuse') {
+        // 融合仙境：两套库拆成同一套元素槽位 → 同一画面里跨世界观随机拼 → 1080P 空背景图 → 人物合成。
+        // 主结构决定空间骨架；平台地面与天体这两个槽位强制留在主结构本家，避免「天宫浮在无云深空」这类矛盾拼法。
+        const prevId = shot.fuMainId || (idx > 0 ? list[idx - 1]?.fuMainId : undefined);
+        const fu = buildFusionSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
+        const srcKey = `${mainImage}|${fu.text}|${params.width}x${params.height}`;
+        let base = shot.fuBase && shot.fuBaseSrc === srcKey ? shot.fuBase : '';
+        let bgPath = shot.fuBg || '';
+        if (!base) {
+          try {
+            setNotice(`镜${shot.n} 融合仙境：正在生背景图（${fu.mixCn}，1080P，约 30~90 秒）`);
+            if (!bgPath) {
+              const bg = await api.stageBackdrop({
+                prompt: fu.text, negative: JUWU_NEGATIVE,
+                seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'fubg',
+              });
+              bgPath = bg.path;
+            }
+            setNotice(`镜${shot.n} 融合仙境：背景图出来了，正在把人物合成进「${fu.mixCn}」`);
+            const c = await api.stageComposite({
+              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              fgScale: 0.7,
+            });
+            base = c.path;
+          } catch (e: any) {
+            base = '';
+            bgPath = '';
+            setNotice(`镜${shot.n} 融合仙境没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
+          }
+        }
+        if (base) {
+          submitImage = base;
+          submitImage2 = null;
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_JUWU
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        } else {
+          submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_WANGYUE
+            .replace(/\{scene\}/g, fu.text)
+            .replace(/\{story\}/g, shot.story || '')
+            .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+        }
+        list = list.map((s, i) => (i === idx
+          ? {
+            ...s, fuMainId: fu.mainId, fuMixName: fu.mixCn, fuSceneText: fu.text,
+            fuBg: bgPath || undefined, fuBase: base || undefined, fuBaseSrc: base ? srcKey : undefined,
+          }
+          : s));
+        setShots(list);
+        persist({ shots: list });
+      }
+
       const { runId } = await api.runWorkflow({
         workflowId,
         image: submitImage,
@@ -2920,7 +3023,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         width: params.width,
         height: params.height,
         patch: patchFor({ ...shot, seed }),
-        image2Twice: stage && stageBgMode !== 'wangyue' && stageBgBoost && !!extraImage,
+        image2Twice: stage && stageBgMode === 'ref' && stageBgBoost && !!extraImage,
         refImageSize: stage && stageRefMax ? 'max' : undefined,
         outputName: `${(story || sceneAct || stage || voice) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
       });
@@ -3325,10 +3428,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               ? (voProdIn ? ' · 产品参考图就绪（产品特写镜＋产品入画镜）' : ' · 产品参考图就绪（只喂产品特写镜）')
               : ' · 产品特写镜没有产品图可用 → 会降级成半身/全身，想拍产品就把「📦 产品参考图」节点接进来')}
             {stage && (stageBgMode === 'wangyue'
-              ? ' · 背景＝望月仙境（逐镜随机，不吃图2）'
+              ? ' · 背景＝望月仙境（逐镜生 1080P 背景图＋人物合成，不吃图2）'
               : stageBgMode === 'juwu'
                 ? ' · 背景＝巨物仙境（逐镜生背景图＋人物合成，不吃图2）'
-                : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
+                : stageBgMode === 'fuse'
+                  ? ' · 背景＝融合仙境（望月×巨物跨家拼装＋人物合成，不吃图2）'
+                  : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
             {voice && voBgOn && (voCutout
               ? ' · 随机换背景已开启（人物已抠像，原图背景不进画面）'
               : ' · 随机换背景已开启：第一次生成会先抠像')}
@@ -3489,25 +3594,36 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   🎨 背景参考图（强绑定）
                 </button>
                 <button className={`bot-chip${stageBgMode === 'wangyue' ? ' on' : ''}`} disabled={busy}
-                  title="望月仙境：只用三条场景线（人间古境 / 天宫仙阙 / 星河神坛），每线 8 层子元素按时间因子逐镜随机组合，不吃背景图；提示词里已加三层景深、材质与单主光方向，避免整幅发灰"
+                  title="望月仙境：三条场景线（人间古境 / 天宫仙阙 / 星河神坛）×8 层子元素按时间因子逐镜随机组合 → 先用 Qwen2.1-Turbo 出一张 1080P 空景图 → 人物抠像合成进去，不吃图2"
                   onClick={() => { setStageBgMode('wangyue'); persist({ stageBgMode: 'wangyue' }); }}>
-                  🌙 望月仙境（逐镜随机）
+                  🌙 望月仙境（逐镜生背景图）
                 </button>
                 <button className={`bot-chip${stageBgMode === 'juwu' ? ' on' : ''}`} disabled={busy}
                   title="巨物仙境：六条线（通天巨瀑 / 峡谷巨冰月 / 星空浮空天宫 / 白玉盘龙巨柱 / 山嵌仙宫 / 凤凰彩壁），每线 8 层元素组件按时间因子逐镜重拼成一句场景，先生成一张「空的巨物背景图」，再把人物合成进去——巨物的体量靠像素，不靠文字"
                   onClick={() => { setStageBgMode('juwu'); persist({ stageBgMode: 'juwu' }); }}>
                   🏔 巨物仙境（逐镜生背景图）
                 </button>
+                <button className={`bot-chip${stageBgMode === 'fuse' ? ' on' : ''}`} disabled={busy}
+                  title="融合仙境：把望月三条线 + 巨物六条线拆成同一套元素槽位（主结构/平台/纵深/奇观/天体/云气/光影/材质/灵植/色板），同一个画面里跨世界观随机拼——主结构决定空间骨架，其余槽位 45% 跨家抽取，平台地面与天体强制留在本家"
+                  onClick={() => { setStageBgMode('fuse'); persist({ stageBgMode: 'fuse' }); }}>
+                  🧬 融合仙境（望月×巨物）
+                </button>
               </div>
               {stageBgMode === 'wangyue' ? (
                 <div className="muted tiny-text mt4">
                   望月仙境：<b>不使用</b>「🎨 背景参考图」——{WANGYUE_SCENES.length} 条场景线 ×{WANGYUE_SCENES[0].layers.length} 层子元素，
-                  按时间种子逐镜重拼，相邻两镜不撞同一体系；人物仍是图1 的脸，现场演唱
+                  按时间种子逐镜重拼 → 先用 Qwen2.1-Turbo 出一张 <b>1080P 空景图</b>（16 步曲线，约 30~90 秒/镜，同图有缓存）
+                  → 人物抠像合成进去 → 再出视频（视频仍是 720P）。背景里<b>没有一个人</b>，人只来自图1
                 </div>
               ) : stageBgMode === 'juwu' ? (
                 <div className="muted tiny-text mt4">
-                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 先出一张<b>空的巨物背景图</b>（1MP＋16 步曲线，约 30~60 秒/镜，同图有缓存）
+                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 先出一张<b>空的巨物背景图</b>（1080P＋16 步曲线，约 30~90 秒/镜，同图有缓存）
                   → 人物抠像合成进去 → 再出视频。背景里刻意<b>没有一个人</b>，人只来自图1；第一镜会多花一分钟，之后同素材不重复
+                </div>
+              ) : stageBgMode === 'fuse' ? (
+                <div className="muted tiny-text mt4">
+                  融合仙境：{FUSION_LINES.length} 条线拆成 10 个元素槽位，同一画面里跨世界观抽签（如「白玉盘龙巨柱 × 天宫仙阙」）
+                  → Qwen2.1-Turbo 出 <b>1080P 空景图</b> → 人物抠像合成 → 再出视频。主结构决定空间骨架，其余槽位 45% 跨家；<b>平台地面</b>与<b>天体</b>强制留在本家，不会出现「天宫浮在无云深空」
                 </div>
               ) : (
                 <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
@@ -3816,6 +3932,23 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   {stage && !!s.wkSceneName && (
                     <div className="bot-shot-meta">
                       <span title={s.wkSceneText}>🌙 望月仙境 · {s.wkSceneName}</span>
+                      {s.wyBg ? (
+                        <>
+                          {' '}<a href={`/media/outputs/${encodeURIComponent(s.wyBg.split(/[\\/]/).pop() || '')}`}
+                            target="_blank" rel="noreferrer" title="这一镜生成的那张空景图（人物是后面合成进去的）">看背景图</a>
+                        </>
+                      ) : null}
+                    </div>
+                  )}
+                  {stage && !!s.fuMixName && (
+                    <div className="bot-shot-meta">
+                      <span title={s.fuSceneText}>🧬 融合仙境 · {s.fuMixName}</span>
+                      {s.fuBg ? (
+                        <>
+                          {' '}<a href={`/media/outputs/${encodeURIComponent(s.fuBg.split(/[\\/]/).pop() || '')}`}
+                            target="_blank" rel="noreferrer" title="这一镜生成的那张空景图（人物是后面合成进去的）">看背景图</a>
+                        </>
+                      ) : null}
                     </div>
                   )}
                   {stage && !!s.jwSceneName && (

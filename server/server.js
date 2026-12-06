@@ -201,8 +201,9 @@ async function api(req, res, url) {
         prompt: b.prompt, negative: b.negative,
         width: Number(b.width) || 768, height: Number(b.height) || 1344,
         seed: Number(b.seed) || 1,
-        megapixels: Number(b.megapixels) || 1,
+        megapixels: Number(b.megapixels) || 2.07,
         sigmas: b.sigmas,
+        prefix: typeof b.prefix === 'string' && b.prefix ? b.prefix : 'bg',
         outputsDir: OUTPUTS,
       });
       return ok(res, r);

@@ -90,7 +90,10 @@ export const api = {
     }),
 
   /** 舞台画布「巨物仙境」：按组件描述生一张空背景图（服务端有缓存） */
-  stageBackdrop: (payload: { prompt: string; negative?: string; seed: number; width: number; height: number }) =>
+  stageBackdrop: (payload: {
+    prompt: string; negative?: string; seed: number; width: number; height: number;
+    megapixels?: number; sigmas?: string; prefix?: string;
+  }) =>
     request<{ path: string; url: string; cached: boolean; file: string }>('/api/stage/backdrop', {
       method: 'POST', body: JSON.stringify(payload),
     }),

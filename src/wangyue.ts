@@ -11,6 +11,7 @@
  */
 
 import { motionRand } from './motion';
+import { JUWU_DETAIL } from './juwu';
 
 export type WangyueLayer = { key: string; name: string; opts: string[] };
 
@@ -51,7 +52,7 @@ export const WANGYUE_SCENES: WangyueScene[] = [
         key: 'wonder', name: '奇幻奇观',
         opts: [
           'ancient luminous vines wrapping the eaves and pulsing faintly blue with each breath of wind',
-          'moss that lights up turquoise under every footstep and fades behind her',
+          'moss that lights up turquoise under every footstep and fades behind',
           'a spirit waterfall pouring upward out of a broken well, its water rising into the sky',
           'a colossal ancient tree with red-maple leaves, its branches threaded with glowing vines',
           'paper lanterns drifting upward on their own, hundreds of them, into the low cloud',
@@ -300,6 +301,20 @@ export function buildWangyueSceneAvoid(seed: number, avoidSceneId?: string): { s
     }
   }
   return out;
+}
+
+/**
+ * 望月仙境「文生图」版：把同一套场景句拼成一条可直接喂 Qwen2.1-Turbo 的背景图提示词。
+ * 和纯文字进视频的差别就在这层像素锚点——出来是一张 1080P 的空景图，人物后面再合成。
+ * 复用巨物的材质/尺度/光影补强句与负面词，避免两套仙境长成两种画风。
+ */
+export function buildWangyueBackdrop(seed: number, avoidSceneId?: string): { scene: WangyueScene; text: string } {
+  const { scene, text } = buildWangyueSceneAvoid(seed, avoidSceneId);
+  const prompt = `Vertical nine-by-sixteen establishing view of an empty stage, no people anywhere in frame. `
+    + `${text} ${JUWU_DETAIL} `
+    + 'photoreal PBR materials, cinematic epic scale, 8K detail, deep depth of field, '
+    + 'Chinese mythic fantasy, empty stage with no people and no characters and no text and no watermark.';
+  return { scene, text: prompt };
 }
 
 /**

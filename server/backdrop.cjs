@@ -45,23 +45,23 @@ function aspectFor(w, h) {
 }
 
 /**
- * 生成一张「巨物仙境」背景图。
- * @param megapixels 出图面积（1=约 768×1376；2=约 1088×1920）。实测最终视频只有 608 宽，
- *                   1MP 与 2MP 在降采样后锐度几乎一样（9.33 vs 9.67），所以默认留在 1MP 省时间。
+ * 生成一张空背景图（望月仙境 / 巨物仙境共用这条 Qwen2.1-Turbo 通道）。
+ * @param megapixels 出图面积：默认 2.07 ≈ 1080P（实测出 1120×1952）。背景图按 1080P 出、
+ *                   合成时再降采样到视频尺寸——细节是先攒下来的，降采样不会像放大那样糊。
  * @param sigmas     自定义采样曲线（不传用默认 16 步曲线；工作流自带的是 8 步，偏虚）
+ * @param prefix     产物文件名前缀（便于区分两套仙境）
  * @returns {Promise<{path:string,url:string,cached:boolean,file:string}>}
  */
-async function generateBackdrop({ prompt, negative, width, height, seed, outputsDir, mediaBase = '/media/outputs', megapixels, sigmas }) {
+async function generateBackdrop({ prompt, negative, width, height, seed, outputsDir, mediaBase = '/media/outputs', megapixels, sigmas, prefix = 'bg' }) {
   if (!prompt || !prompt.trim()) throw new Error('缺少背景场景描述');
-  const W = Math.max(256, Math.round(Number(width) || 768));
-  const H = Math.max(256, Math.round(Number(height) || 1344));
-  const MP = Math.min(3, Math.max(1, Number(megapixels) || 1));
+  const W = Math.max(256, Math.round(Number(width) || 720));
+  const H = Math.max(256, Math.round(Number(height) || 1280));
+  const MP = Math.min(3, Math.max(1, Number(megapixels) || 2.07));
   const sig = typeof sigmas === 'string' && sigmas.trim() ? sigmas.trim() : SIGMAS_16;
   const tag = crypto.createHash('sha1')
     .update(`${prompt}|${negative || ''}|${W}x${H}|mp${MP}|${sig}`)
     .digest('hex').slice(0, 10);
-  const name = `juwubg_${tag}.png`;
-  const outPath = path.join(outputsDir, name);
+  const name = `${prefix}_${tag}.png`;  const outPath = path.join(outputsDir, name);
   const url = `${mediaBase}/${encodeURIComponent(name)}`;
   if (fs.existsSync(outPath)) return { path: outPath, url, cached: true, file: name };
 
@@ -99,7 +99,7 @@ async function generateBackdrop({ prompt, negative, width, height, seed, outputs
   const seedNodeId = nodeIdOf(first, 'Seed (rgthree)');
   if (seedNodeId) put(seedNodeId, { seed: Math.floor(seed) || 1 });
   const saveId = nodeIdOf(first, 'SaveImage');
-  if (saveId) put(saveId, { filename_prefix: `juwu/${tag}` });
+  if (saveId) put(saveId, { filename_prefix: `stagebg/${tag}` });
 
   const { prompt: apiPrompt, missing } = toApiPrompt(ui, oi, patch);
   if (missing && missing.length) {
