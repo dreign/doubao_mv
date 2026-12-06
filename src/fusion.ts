@@ -70,14 +70,18 @@ export const FUSION_LINES: FusionLine[] = [
   ...JUWU_SCENES.map(fromJuwu),
 ];
 
-/** 跨家时最容易「物理上打起来」的槽位：这几个强制留在主结构本家 */
+/** 跨家时最容易「物理上打起来」的槽位：默认很少跨家，混搭度拉满时才放开 */
 const STICKY: FusionSlot[] = ['ground', 'celestial'];
+
+export const DEFAULT_MIX = 0.45;
 
 export type FusionScene = {
   mainId: string;
   mainCn: string;
   /** 混搭描述，例如「白玉盘龙巨柱 × 天宫仙阙」 */
   mixCn: string;
+  /** 本镜实际跨了几层（调试/展示用） */
+  crossCount: number;
   text: string;
 };
 
@@ -85,25 +89,30 @@ function pickFrom<T>(rand: () => number, arr: T[]): T {
   return arr[Math.floor(rand() * arr.length) % arr.length];
 }
 
-function build(seed: number, mainLine: FusionLine): FusionScene {
+function build(seed: number, mainLine: FusionLine, mixRate: number): FusionScene {
   const rand = motionRand(seed);
   const others = FUSION_LINES.filter((l) => l.id !== mainLine.id);
   const donorPool = others.filter((l) => l.src !== mainLine.src);
   const donor = donorPool.length ? pickFrom(rand, donorPool) : pickFrom(rand, others);
-  const crossRate = 0.45;
+  // 混搭度直接就是「每一层跨家的概率」；平台地面/天体呈三次方衰减，混搭度 45% 时只有 ~9%，拉满才放开
+  const p = Math.min(1, Math.max(0, mixRate));
+  const crossRate = (slot: FusionSlot) => (STICKY.includes(slot) ? Math.pow(p, 3) : p);
   const donorHits: Record<string, number> = {};
+  let crossCount = 0;
 
   const used: Partial<Record<FusionSlot, string>> = {};
   (Object.keys(FUSION_SLOT_NAMES) as FusionSlot[]).forEach((slot) => {
     const own = mainLine.slots[slot];
     const crossLine = donor.slots[slot];
-    const sticky = STICKY.includes(slot);
-    const wantCross = !sticky && crossLine.length > 0 && rand() < crossRate;
+    const wantCross = crossLine.length > 0 && rand() < crossRate(slot);
     const fromCross = wantCross || (own.length === 0 && crossLine.length > 0);
     const pool = fromCross ? crossLine : own;
     if (!pool.length) return;
     used[slot] = pickFrom(rand, pool);
-    if (fromCross) donorHits[donor.cn] = (donorHits[donor.cn] || 0) + 1;
+    if (fromCross) {
+      donorHits[donor.cn] = (donorHits[donor.cn] || 0) + 1;
+      crossCount += 1;
+    }
   });
 
   // 混搭名：取贡献最多的那家（没有跨家就只写本家）
@@ -126,22 +135,22 @@ function build(seed: number, mainLine: FusionLine): FusionScene {
   const text = `Vertical nine-by-sixteen establishing view of an empty stage, no people anywhere in frame. `
     + anchor + `${body}. ` + color + `${JUWU_DETAIL} ${JUWU_STYLE}.`;
 
-  return { mainId: mainLine.id, mainCn: mainLine.cn, mixCn, text };
+  return { mainId: mainLine.id, mainCn: mainLine.cn, mixCn, crossCount, text };
 }
 
-/** 单镜：随机一个主结构 → 其余槽位按比例跨家抽 */
-export function buildFusionScene(seed: number): FusionScene {
+/** 单镜：随机一个主结构 → 其余槽位按「混搭度」跨家抽 */
+export function buildFusionScene(seed: number, mixRate = DEFAULT_MIX): FusionScene {
   const rand = motionRand(seed);
   // 两家先各占一半，再在家族内抽线：望月只有 3 条线、巨物 6 条，
   // 直接在全池里抽会让望月只占 1/3，融合就退化成「巨物加个屋顶」。
   const wy = FUSION_LINES.filter((l) => l.src === 'wy');
   const jw = FUSION_LINES.filter((l) => l.src === 'jw');
   const fam = rand() < 0.5 ? wy : jw;
-  return build(seed + 1, pickFrom(rand, fam.length ? fam : FUSION_LINES));
+  return build(seed + 1, pickFrom(rand, fam.length ? fam : FUSION_LINES), mixRate);
 }
 
 /** 避开上一镜的主结构，保证整片主结构不连着撞；也尽量让两家轮流当骨架 */
-export function buildFusionSceneAvoid(seed: number, avoidMainId?: string): FusionScene {
+export function buildFusionSceneAvoid(seed: number, avoidMainId?: string, mixRate = DEFAULT_MIX): FusionScene {
   const rand = motionRand(seed);
   const prev = FUSION_LINES.find((l) => l.id === avoidMainId);
   let pool = FUSION_LINES.filter((l) => l.id !== avoidMainId);
@@ -150,7 +159,7 @@ export function buildFusionSceneAvoid(seed: number, avoidMainId?: string): Fusio
     const other = pool.filter((l) => l.src !== prev.src);
     if (other.length) pool = other;
   }
-  return build(seed + 1, pickFrom(rand, pool.length ? pool : FUSION_LINES));
+  return build(seed + 1, pickFrom(rand, pool.length ? pool : FUSION_LINES), mixRate);
 }
 
 export const FUSION_NEGATIVE = JUWU_NEGATIVE;

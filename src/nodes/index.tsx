@@ -2041,6 +2041,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         : nodeData?.stageBgMode === 'fuse' ? 'fuse'
           : 'ref',
   );
+  /** 融合仙境「混搭度」：每层元素跨家抽取的概率。0＝只用主结构那一家的元素（纯粹单家世界观），
+   *  1＝能跨的全跨（平台地面/天体仍按三次方衰减，避免物理上打起来） */
+  const [fuseMix, setFuseMix] = useState(() => {
+    const v = Number(nodeData?.fuseMix);
+    return Number.isFinite(v) && nodeData?.fuseMix !== undefined ? Math.min(1, Math.max(0, v)) : 0.45;
+  });
   /** 视频风格：styleOn 勾上才生效；styleId='auto' 走时间戳随机（前三镜不重样），其余为指定风格 */
   const [styleOn, setStyleOn] = useState(nodeData?.styleOn === true);
   const [styleId, setStyleId] = useState(String(nodeData?.styleId || 'cinema'));
@@ -2965,7 +2971,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         // 融合仙境：两套库拆成同一套元素槽位 → 同一画面里跨世界观随机拼 → 1080P 空背景图 → 人物合成。
         // 主结构决定空间骨架；平台地面与天体这两个槽位强制留在主结构本家，避免「天宫浮在无云深空」这类矛盾拼法。
         const prevId = shot.fuMainId || (idx > 0 ? list[idx - 1]?.fuMainId : undefined);
-        const fu = buildFusionSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
+        const fu = buildFusionSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId, fuseMix);
         const srcKey = `${mainImage}|${fu.text}|${params.width}x${params.height}`;
         let base = shot.fuBase && shot.fuBaseSrc === srcKey ? shot.fuBase : '';
         let bgPath = shot.fuBg || '';
@@ -3623,7 +3629,28 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               ) : stageBgMode === 'fuse' ? (
                 <div className="muted tiny-text mt4">
                   融合仙境：{FUSION_LINES.length} 条线拆成 10 个元素槽位，同一画面里跨世界观抽签（如「白玉盘龙巨柱 × 天宫仙阙」）
-                  → Qwen2.1-Turbo 出 <b>1080P 空景图</b> → 人物抠像合成 → 再出视频。主结构决定空间骨架，其余槽位 45% 跨家；<b>平台地面</b>与<b>天体</b>强制留在本家，不会出现「天宫浮在无云深空」
+                  → Qwen2.1-Turbo 出 <b>1080P 空景图</b> → 人物抠像合成 → 再出视频
+                  <div className="row gap8 mt8 nodrag">
+                    <span className="muted tiny-text" style={{ whiteSpace: 'nowrap' }}>混搭度</span>
+                    <input className="size-slider nodrag" type="range" min={0} max={100} step={5}
+                      value={Math.round(fuseMix * 100)}
+                      title="每一层元素跨世界观抽的概率：0＝只用主结构那一家的元素（纯粹单家世界观），100＝能跨的全跨"
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(100, Number(e.target.value))) / 100;
+                        setFuseMix(v);
+                        persist({ fuseMix: v });
+                      }} />
+                    <span className="muted tiny-text" style={{ width: 42, textAlign: 'right' }}>{Math.round(fuseMix * 100)}%</span>
+                    <button className="btn tiny ghost" title="恢复默认 45%"
+                      onClick={() => { setFuseMix(0.45); persist({ fuseMix: 0.45 }); }}>重置</button>
+                  </div>
+                  <div style={{ marginTop: 4 }}>
+                    {fuseMix <= 0.02
+                      ? '当前＝完全不混：主结构那一家从头到尾，等于「随机望月」或「随机巨物」'
+                      : fuseMix >= 0.98
+                        ? '当前＝极限混搭：除了平台地面与天体，其余层几乎全部跨家，画面最奇但最容易失控'
+                        : `当前每镜约 ${Math.round(fuseMix * 10)}/10 层跨家；平台地面与天体几乎不跨（三次方衰减），不会出现「天宫浮在无云深空」`}
+                  </div>
                 </div>
               ) : (
                 <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
