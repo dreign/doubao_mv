@@ -182,7 +182,10 @@ async function cutoutWithFallback(personName, tag) {
     ], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 150 * 1000 });
     done = fs.existsSync(outPath);
   } catch (e) {
-    console.warn('[composite] python 链失败，退回 ffmpeg：', String(e && e.message || e).slice(0, 200));
+    // 带上 python 的 stderr 末行：只留 200 字会被 traceback 头占满，看不到真正的报错行
+    const err = e && e.stderr ? String(e.stderr) : String((e && e.message) || e);
+    const tail = err.trim().split('\n').slice(-3).join(' | ').slice(-400);
+    console.warn('[composite] python 链失败，退回 ffmpeg：', tail);
   }
   if (!done) {
     const filter =

@@ -80,6 +80,12 @@ def main():
 
     cut = load_rgba(args.cut)
     fg_w = max(2, int(round(cut.size[0] * fg_h / cut.size[1])))
+    # 前景比画幅还宽（双人并排、横躺主体、超宽站位）时，先按高度缩放会把人物挤出画面，
+    # 并且下面 bg_patch 的负坐标切片会直接 IndexError（之前静默退回 ffmpeg，哑光精修全丢）。
+    # 这里改成「宽度优先」：宽超画幅就等比缩到画幅内，宁可人物矮一点，也不裁人、不崩。
+    if fg_w > W:
+        fg_w = W
+        fg_h = max(2, int(round(cut.size[1] * fg_w / cut.size[0])))
     rgb, a = premul_resize(cut, fg_w, fg_h)
 
     # ---- 1. 哑光精修：腐蚀 1px（吃掉旧背景色的薄边）+ 羽化 ----
@@ -101,12 +107,22 @@ def main():
 
     # ---- 3. 合成到背景 ----
     bg = cover_resize(Image.open(args.bg), W, H)
-    x0 = (W - fg_w) // 2
+    x0 = max(0, (W - fg_w) // 2)
     y0 = H - fg_h - max(0, args.yoff)
     y0 = max(0, min(H - fg_h, y0))
 
     # 背景里人物背后的颜色（用来把人物往场景色偏上拉）
     bg_patch = bg[y0:y0 + fg_h, x0:x0 + fg_w]
+    if bg_patch.shape[:2] != a.shape[:2]:
+        # 兜底：任何几何意外都不许静默出错，裁/补齐到 alpha 的形状
+        hh = min(bg_patch.shape[0], a.shape[0])
+        ww = min(bg_patch.shape[1], a.shape[1])
+        bg_patch = bg_patch[:hh, :ww]
+        rgb, a = rgb[:hh, :ww], a[:hh, :ww]
+        fg_h, fg_w = hh, ww
+        x0 = max(0, (W - fg_w) // 2)
+        y0 = max(0, min(H - fg_h, H - fg_h - max(0, args.yoff)))
+        bg_patch = bg[y0:y0 + fg_h, x0:x0 + fg_w]
     outside = a < 0.02
     if outside.sum() > 100:
         bg_mean = bg_patch[outside].mean(axis=0)
