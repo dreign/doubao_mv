@@ -2750,9 +2750,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
-      prompt: applyStyle(shot.story && shot.prompt.includes(shot.story)
+      // 按模板重拼会带回「唯一的歌手」这种单数开场句，双人版必须再走一遍双人改写（幂等）
+      prompt: applyDuet(applyStyle(shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''),
+        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || '')),
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
   };
