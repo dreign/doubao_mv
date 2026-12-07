@@ -2256,9 +2256,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const perSec = Math.max(2, Math.min(20, Math.round(per) || 8));
     let n = count.trim() ? Math.round(Number(count)) : Math.floor(avail / perSec);
     if (!Number.isFinite(n) || n < 1) n = 1;
-    n = Math.min(n, 60);
-    // 均分后每镜太短就先减镜数，避免出现 1 秒的碎片镜头
-    while (n > 1 && Math.floor(avail / n) < Math.min(3, perSec)) n -= 1;
+    // 不再有 60 镜的天花板：能拆多少镜只由「可用时长」决定，下限是每镜 3 秒（per 更小时按 per）。
+    // 以前是「先夹到 60 再一镜一镜往下减」，填 300 会白算 240 次；这里直接算出来。
+    const minShot = Math.min(3, perSec);
+    n = Math.min(n, Math.max(1, Math.floor(avail / minShot)));
     const base = Math.floor(avail / n);
     // 场景×动作 / 舞台 / 口播版：每次拆镜现取一个时间戳种子（没显式传种子时）。
     // 以前沿用节点里写死的 baseSeed，点一百次「拆镜」也只会拿到同一套组合顺序。
@@ -3285,7 +3286,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         <label title="AudioCrop 只吃整秒；24fps 下 8 秒 = 192 帧，正好对齐 H3 的 17n+5 栅格">每镜秒数
           <input type="number" min={2} max={20} step={1} value={per}
             onChange={(e) => setPer(Number(e.target.value))} /></label>
-        <label title="留空＝按每镜秒数铺满截取时长；手填＝把截取时长均分给这么多镜">镜数（空＝自动）<input value={count} placeholder={`自动 ${total ? Math.floor(total / Math.max(2, per)) : '—'}`}
+        <label title="留空＝按每镜秒数铺满截取时长；手填＝把截取时长均分给这么多镜。没有 60 镜上限，唯一限制是每镜不少于 3 秒（每镜秒数设小于 3 时按每镜秒数）">镜数（空＝自动，不限 60）<input value={count} placeholder={`自动 ${total ? Math.floor(total / Math.max(2, per)) : '—'}`}
           onChange={(e) => setCount(e.target.value)} /></label>
         <label title="ComfyUI 实际像素 = 比值 × 总像素；竖屏 0.92 ≈ 720×1280（720P，默认）、0.6 ≈ 608×1056">清晰度（MP）<input type="number" min={0.1} max={2} step={0.02} value={mp}
           onChange={(e) => setMp(Number(e.target.value))} /></label>
