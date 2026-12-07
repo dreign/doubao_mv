@@ -3233,6 +3233,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const pendingIdx = shots.map((s, i) => (s.status === 'done' ? -1 : i)).filter((i) => i >= 0);
   const skippedCount = shots.filter((s) => s.status === 'skipped').length;
   const nextPending = pendingIdx.length ? shots[pendingIdx[0]] : null;
+  /** 从某一镜开始，把后面所有镜依次跑完。
+   *  默认跳过已完成的（等价于把「继续生成」的起点挪到这里）；force=true（Shift 点击）连已完成的也重跑。 */
+  const runFrom = (idx: number, force = false) => {
+    if (busy) return;
+    const rest = shots.map((s, i) => (i >= idx && (force || s.status !== 'done') ? i : -1)).filter((i) => i >= 0);
+    if (!rest.length) {
+      setNotice(`镜${shots[idx]?.n ?? idx + 1} 往后都已经生成过了，没有要补的镜（按住 Shift 点可整段重跑）`);
+      return;
+    }
+    setNotice(`从镜${shots[idx]?.n ?? idx + 1} 开始，依次生成后面 ${rest.length} 镜${force ? '（含已完成的，整段重跑）' : '（已完成的跳过）'}`);
+    runShots(rest, force);
+  };
   const outputUrl = result?.url ? mediaUrl(result.url) : '';
   // 实测标定（608×1056 / 192 帧）：8 步 257s、4 步 181s、4 步@0.45MP 124s
   // 固定开销（装载 + VAE 解码 + 封装）随像素线性，采样单步近似按像素^1.4 增长
@@ -3974,6 +3986,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   onClick={() => setOpen(open === i ? null : i)}>✎</button>
                 <button className="bot-mini" title="只重跑这一镜（用当前参数重新提交，不接续上次的任务）"
                   disabled={busy} onClick={() => runShots([i], true)}>▶</button>
+                <button className="bot-mini" title="从这一镜开始，依次生成后面所有还没生成的镜（已完成的跳过；按住 Shift 点击＝连已完成的也整段重跑）"
+                  disabled={busy} onClick={(e) => runFrom(i, e.shiftKey)}>⏭</button>
               </div>
               {duo && (
                 <div className="bot-shot-meta">
