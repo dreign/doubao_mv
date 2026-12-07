@@ -322,11 +322,42 @@ const DUET_OPEN =
   + 'Keep both of them exactly as they appear — each face, hairstyle, outfit and silhouette unchanged — '
   + 'both faces fully visible, clearly lit and turned toward the camera the whole time, neither turning its back. ';
 
+/** 场景×动作画布的双人开场句：图1 是一张两人并排的合影，两人已经站在模板场景里。 */
+const DUET_OPEN_SCENE =
+  'Reference image 1 contains the two singers of this shot, standing side by side in the setting, '
+  + 'the one on the left and the one on the right, in that left-right order and that spacing. '
+  + 'Keep both of them exactly as they appear — each face, hairstyle, outfit and silhouette unchanged — '
+  + 'both faces fully visible and turned toward the camera the whole time, neither turning its back. ';
+
+/** 场景×动作画布的双人本镜段落：场景照旧一句，动作拆成左右各一条。
+ *  ActionTemplate.en 都是无主语的动词流（"starts standing with…"），前面挂主语正好接上。 */
+export function sceneBeatDuet(
+  settingEn: string, leftEn: string, rightEn: string,
+): string {
+  return `Setting: ${settingEn}. Action: the singer on the left ${leftEn}; `
+    + `at the same time the singer on the right ${rightEn}.`;
+}
+
 /** 把任意一版舞台提示词改写成双人版（确定性字符串替换，不猜模型意图）。
- *  覆盖四条现有开场句：默认舞台、背景合成、望月、巨物。没匹配到就只在句尾补一段双人约束。 */
+ *  覆盖四条现有开场句：默认舞台、背景合成、望月、巨物、场景×动作。没匹配到就只在句尾补一段双人约束。 */
 export function applyDuet(prompt: string): string {
   const repAll = (src: string, find: string, to: string) => src.split(find).join(to);
   let t = prompt;
+  // 0) 场景×动作画布（DEFAULT_SCENEACT_PROMPT 及同类自定义模板）：
+  //    开场句是「图1 里只有一个 person」，人物句是「The person is singing」——这两处不改，
+  //    模型会把合影里的两个人当成「一个主体 + 一个多余元素」，直接只画一个人。
+  t = t.replace(
+    /Reference image 1 is the only (?:person|singer|lead singer)[^.]*\./i,
+    DUET_OPEN_SCENE,
+  );
+  t = t.replace(
+    /The person is singing on camera, mouth opening clearly on the lyrics\./gi,
+    'Both of them are singing on camera, each mouth opening clearly on the lyrics.',
+  );
+  t = t.replace(
+    /The singer is singing on camera, mouth opening clearly on the lyrics\./gi,
+    'Both of them are singing on camera, each mouth opening clearly on the lyrics.',
+  );
   // 1) 默认舞台（图2 当场地）
   t = t.replace(
     /Reference image 1 is the only lead singer here: keep the same face shape, brows, eyes, nose and lips, /gi,
@@ -391,7 +422,13 @@ export function applyDuet(prompt: string): string {
   // 8) 巨物模板结尾的「no extra people, no crowd」会把第二个人当多余元素抹掉，改成「只这两位」
   t = t.replace(/no extra people, no crowd, no modern objects\./gi, 'no other people in frame besides these two singers, no crowd, no modern objects.');
   t = t.replace(/no extra people, no crowd\./gi, 'no other people in frame besides these two singers, no crowd.');
-  // 9) 收尾压一句并排约束（放最后，权重最高）
+  // 8b) 场景×动作模板结尾的「no extra elements」会把第二个人当多余元素抹掉
+  t = t.replace(
+    /clean frame with no overlay graphics and no extra elements\./gi,
+    'clean frame with no overlay graphics, no other people in frame besides these two singers, no extra objects.',
+  );
+  // 9) 收尾压一句并排约束（放最后，权重最高）。已经收过尾就直接返回，保证本函数可重复调用（幂等）
+  if (t.includes('The two singers share this frame for the whole shot')) return t.replace(/\s{2,}/g, ' ').trim();
   return `${t} ${DUET_FRAME_LINE}`;
 }
 

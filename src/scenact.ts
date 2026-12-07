@@ -49,8 +49,11 @@ export const ACTION_TEMPLATES: ActionTemplate[] = [
 /** 抽取池：不传类别＝全池 */
 export const scenesOf = (cat?: string): SceneTemplate[] =>
   cat ? SCENE_TEMPLATES.filter((s) => s.cat === cat) : SCENE_TEMPLATES;
+/** 抽取池：不传类别＝全池；'vocal+dance'＝只抽「歌手身段 + 舞蹈律动」（双人对唱的默认池，
+ *  对唱是同框演唱，抽到擒拿/拔枪/霹雳舞定格这类单人大动作会各自对着空气打） */
 export const actionsOf = (cat?: string): ActionTemplate[] =>
-  cat ? ACTION_TEMPLATES.filter((a) => a.cat === cat) : ACTION_TEMPLATES;
+  cat === 'vocal+dance' ? [...ACTIONS_VOCAL, ...ACTIONS_DANCE]
+    : cat ? ACTION_TEMPLATES.filter((a) => a.cat === cat) : ACTION_TEMPLATES;
 
 /** 某一类里有几条（界面 chip 上的计数） */
 export const countScenes = (cat?: string) => scenesOf(cat).length;
@@ -364,3 +367,18 @@ export function fillSceneActPrompt(tpl: string, m: Motion, story: string): strin
 
 /** 组合总数（界面提示用） */
 export const SCENE_ACTION_COMBOS = SCENE_TEMPLATES.length * ACTION_TEMPLATES.length;
+
+/** 双人：右边那位的动作。
+ *  纯函数——同一个 seed + 镜号 + 左动作，必得同一条，所以拆镜、重抽、重拼提示词三处各自算一次也对得上。
+ *  第一目标是「同镜左右不撞招」（左动作 id 强制排除），相邻镜撞同一右动作可以接受。 */
+export function duetRightFor(
+  seed: number, idx: number, leftId?: string, cat?: string,
+): ActionTemplate | null {
+  // 没指定类别时只在「歌手身段 + 舞蹈律动」里抽：对唱是同框演唱，
+  // 抽到擒拿、拔枪、霹雳舞定格这类单人大动作会各自对着空气打，MV 里不成样子。
+  const base = cat ? actionsOf(cat) : [...ACTIONS_VOCAL, ...ACTIONS_DANCE];
+  const pool = base.filter((a) => a.id !== leftId);
+  if (!pool.length) return null;
+  const rand = motionRand(((seed ^ ((idx + 1) * 7919)) >>> 0));
+  return pool[Math.floor(rand() * pool.length) % pool.length];
+}

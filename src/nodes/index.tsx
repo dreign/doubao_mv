@@ -15,7 +15,7 @@ import {
 } from '../story';
 import {
   planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt, freshSeed,
-  fitMotionConstraints,
+  fitMotionConstraints, duetRightFor,
   SCENE_TEMPLATES, ACTION_TEMPLATES, SCENE_ACTION_COMBOS, SCENE_CATEGORIES, ACTION_CATEGORIES,
   scenesOf, actionsOf, countScenes, countActions,
   type SceneActionPair, type ActionTemplate,
@@ -43,7 +43,7 @@ import {
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
-  STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet,
+  STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet, sceneBeatDuet,
   lockFace, lockHands, type StageProp,
 } from '../stagecanvas';
 
@@ -2051,6 +2051,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 双人对唱 / 合唱：提示词走双人支路（左右各分配一个动作，景别压到中全景为主），
    *  合成端按列直方图分簇给左右各一枚落影与一道轮廓光。图1 需传一张双人并排素材。 */
   const [stageDuet, setStageDuet] = useState(!!nodeData?.stageDuet);
+  /** 场景×动作画布的双人对唱：图1 传两人并排合影 → 提示词走 left/right 双人支路，
+   *  每镜左右各分一个动作，景别强制中全景为主（否则近景必然裁掉一个人）。 */
+  const [sceneDuet, setSceneDuet] = useState(!!nodeData?.sceneDuet);
   /** 融合仙境「混搭度」：每层元素跨家抽取的概率。0＝只用主结构那一家的元素（纯粹单家世界观），
    *  1＝能跨的全跨（平台地面/天体仍按三次方衰减，避免物理上打起来） */
   const [fuseMix, setFuseMix] = useState(() => {
@@ -2075,6 +2078,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [voCutout, setVoCutout] = useState(String(nodeData?.voCutout || ''));
   const [voCutoutSrc, setVoCutoutSrc] = useState(String(nodeData?.voCutoutSrc || ''));
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
+  /** 双人对唱的动作池：没指定类别时压到「歌手身段 + 舞蹈律动」，
+   *  不然 210 条动作里会抽到擒拿、拔枪、霹雳舞定格这些单人大动作，两个人各自对着空气打 */
+  const duetPickOpts = {
+    sceneCat: sceneCat || undefined,
+    actionCat: actionCat || 'vocal+dance',
+  };
   /** 单人版：第二张参考图（可选，所有镜头共用的服装/场景补充），内嵌在节点里上传 */
   const [refImage2, setRefImage2] = useState(nodeData?.refImage2 || '');
   const [refImage2Name, setRefImage2Name] = useState(nodeData?.refImage2Name || '');
@@ -2353,7 +2362,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 场景×动作 / 舞台 / 口播版：每次拆镜现取一个时间戳种子（没显式传种子时）。
     // 以前沿用节点里写死的 baseSeed，点一百次「拆镜」也只会拿到同一套组合顺序。
     const planSeed = (sceneAct || stage || voice) ? (rerollSeed ?? freshSeed()) >>> 0 : seed0;
-    const duetSizes = stage && stageDuet ? STAGE_DUET_SIZES : undefined;
+    // 双人（舞台画布 或 场景×动作画布）：景别强制「中景 / 中全景 / 全景」，否则近景必然裁掉一个人
+    const duetOn = (stage && stageDuet) || (sceneAct && sceneDuet);
+    const duetSizes = duetOn ? STAGE_DUET_SIZES : undefined;
     const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: planSeed, sizes: duetSizes });
     // 「🏛 舞台」运镜风格下不再让场景 sizeHint 抬景别：脸优先，否则沙丘/雪山/火山口这类场景
     // 会把池子里的近景全抬成全景（180 个场景里 123 个 hint ≥ 全景），排出来满屏远景。
@@ -2361,7 +2372,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 故事扩写：一段概要 → n 段逐镜故事，同 seed 可复现
     const beats = story ? expandStory(synopsis, n, planSeed, motions.map((m) => m.size)) : [];
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
-    const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, pickOpts) : [];
+    const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, sceneDuet ? duetPickOpts : pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
     const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
     // 双人：右边那位单独排一套动作（换一根盐），两人同一镜不会撞同一个招
@@ -2401,7 +2412,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         ? [scenePart, vo?.en || '', prodPart].filter(Boolean).join(' ')
         : story ? (beats[i]?.text || '')
           : stage ? (stageDuet ? stageBeatEnDuet(act, stageBeatsR[i]?.act || null, prop) : stageBeatEn(act, prop))
-            : pair ? pair.text : '';
+            : pair ? (sceneAct && sceneDuet
+              ? sceneBeatDuet(
+                pair.sceneEn, pair.actionEn,
+                duetRightFor(planSeed, i, pair.actionId, actionCat)
+                  ?.en || 'sings the same line a half beat behind the other, weight easing onto the other hip',
+              )
+              : pair.text)
+              : '';
       // 产品特写用产品模板；勾了随机换背景时把默认「同一间房」模板换成「灰底替换成场景」模板（手改过的模板不动）
       const tplUse = voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
         : (voice && voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE
@@ -2409,11 +2427,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const rawPrompt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, beatText)
         : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene);
       const st = styles[i];
+      // 双人：拆镜这一刻就把提示词转成双人版，界面里看到的＝实际提交给模型的那一段
+      const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : m.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : m.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
-        prompt: st ? applyStyle(rawPrompt, st.id) : rawPrompt,
+        prompt: duetOn ? applyDuet(styled) : styled,
         motion: m.text,
         motionLabel: m.label,
         seed: planSeed + i,
@@ -2490,15 +2510,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const cutOf = (txt: string) => /跳切|jump cut/i.test(txt);
     const dutchOf = (txt: string) => /荷兰倾斜|荷兰式|dutch tilt/i.test(txt);
     const swapped = cutOf(shot.motion || '') !== cutOf(m.text) || dutchOf(shot.motion || '') !== dutchOf(m.text);
+    // 双人：重拼出来的模板又是单数开场句，重排运镜后必须再过一遍双人改写
+    const duetFix = (p: string) => ((stage && stageDuet) || (sceneAct && sceneDuet) ? applyDuet(p) : p);
     return {
       label: voice ? `镜${shot.n} · ${VO_KIND_CN[shot.voKind || 'half']}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`
         : `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
       motion: m.text,
       motionLabel: m.label,
       // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
-      prompt: (!swapped && shot.motion && shot.prompt.includes(shot.motion))
+      prompt: duetFix((!swapped && shot.motion && shot.prompt.includes(shot.motion))
         ? applyStyle(shot.prompt.replace(shot.motion, m.text), shot.videoStyleId || '')
-        : applyStyle(rebuilt, shot.videoStyleId || ''),
+        : applyStyle(rebuilt, shot.videoStyleId || '')),
     };
   };
 
@@ -2512,7 +2534,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     }
     const ms = buildMotions(shots.length, {
       style: motionStyle, energy: motionEnergy, seed: freshSeed(),
-      sizes: stage && stageDuet ? STAGE_DUET_SIZES : undefined,
+      sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
     });
     const next = shots.map((s, i) => ({
       ...s,
@@ -2536,13 +2558,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     }
     let m = buildMotions(1, {
       style: motionStyle, energy: motionEnergy, seed: (freshSeed() ^ (idx * 7919)) >>> 0,
-      sizes: stage && stageDuet ? STAGE_DUET_SIZES : undefined,
+      sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
     })[0];
     // 骰子偶尔会抽回原来那条，重试几次，避免「点了没反应」的错觉
     for (let k = 0; k < 4 && m.text === shot.motion; k++) {
       m = buildMotions(1, {
         style: motionStyle, energy: motionEnergy, seed: (freshSeed() + (k + 1) * 104729) >>> 0,
-        sizes: stage && stageDuet ? STAGE_DUET_SIZES : undefined,
+        sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
       })[0];
     }
     // 场景×动作版：按场景的景别下限（地标要够远）把镜头拉开，动作幅度也吃得下；
@@ -2641,13 +2663,21 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     sceneId: string; sceneName: string; sceneEn: string;
     actionId: string; actionName: string; actionEn: string;
   }): Partial<BotShot> => {
-    const text = pairEnText(pair);
+    // 双人：动作段照样拆成左右两条，右动作用 shot.seed + 镜号现算（与拆镜那一轮的结果一致）
+    const text = sceneAct && sceneDuet
+      ? sceneBeatDuet(
+        pair.sceneEn, pair.actionEn,
+        duetRightFor(Number(shot.seed) || 0, shot.n - 1, pair.actionId, actionCat)
+          ?.en || 'sings the same line a half beat behind the other, weight easing onto the other hip',
+      )
+      : pairEnText(pair);
+    const rebuilt = applyStyle(shot.story && shot.prompt.includes(shot.story)
+      ? shot.prompt.replace(shot.story, text)
+      : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || '');
     return {
       story: text,
       sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName,
-      prompt: applyStyle(shot.story && shot.prompt.includes(shot.story)
-        ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''),
+      prompt: sceneAct && sceneDuet ? applyDuet(rebuilt) : rebuilt,
       // 换了场景与动作＝换了一条片段，清掉重跑标记，点 ▶ 直接用新内容重跑
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
@@ -2657,13 +2687,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const rerollPairs = () => {
     if (!shots.length || !sceneAct) return;
     const used: string[] = [];
-    const pairs = planSceneActions(shots.length, freshSeed(), pickOpts);
+    const pairs = planSceneActions(shots.length, freshSeed(), sceneDuet ? duetPickOpts : pickOpts);
     const next = shots.map((s, i) => {
       let p = pairs[i];
       // 抽到的组合在本片里已经出现过就再抽一次（最多 6 次），保证这一批不撞旧镜
       let guard = 0;
       while (used.includes(`${p.sceneId}|${p.actionId}`) && guard < 6) {
-        p = planSceneActions(shots.length, (freshSeed() + ++guard * 104729) >>> 0, pickOpts)[i];
+        p = planSceneActions(shots.length, (freshSeed() + ++guard * 104729) >>> 0, sceneDuet ? duetPickOpts : pickOpts)[i];
       }
       used.push(`${p.sceneId}|${p.actionId}`);
       return { ...s, ...applyPair(s, p) };
@@ -2677,7 +2707,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot || !sceneAct) return;
     const usedKeys = shots.filter((_, i) => i !== idx).map((s) => `${s.sceneId}|${s.actionId}`);
-    const pair = rerollPair((freshSeed() ^ (idx * 7919)) >>> 0, usedKeys, shot.sceneId || '', shot.actionId || '', pickOpts);
+    const pair = rerollPair((freshSeed() ^ (idx * 7919)) >>> 0, usedKeys, shot.sceneId || '', shot.actionId || '', sceneDuet ? duetPickOpts : pickOpts);
     if (!pair) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyPair(s, pair) } : s));
     setShots(next);
@@ -3177,8 +3207,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 手部一律继承参考图（不写任何道具名词），再压一句脸部锁定：
       // 舞台五条分支的模板里都留了 {hands}，旧模板里写死的 handheld mic 句也在这里换掉
       if (stage) submitPrompt = lockFace(lockHands(submitPrompt));
-      // 双人：在锁脸/锁手之后统一改写（换开场句、换复数手部句、换 lockFace 那句单数机位句、抹掉「no extra people」）
-      if (stage && stageDuet) submitPrompt = applyDuet(submitPrompt);
+      // 双人：在锁脸/锁手之后统一改写（换开场句、换复数手部句、换 lockFace 那句单数机位句、抹掉「no extra people」）。
+      // 拆镜时已经转过一次，这里再走一遍是给「手改过提示词 / 重跑旧镜」兜底，函数本身幂等。
+      if ((stage && stageDuet) || (sceneAct && sceneDuet)) submitPrompt = applyDuet(submitPrompt);
 
       const { runId } = await api.runWorkflow({
         workflowId,
@@ -3971,6 +4002,26 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                     {c.emoji} {c.name} {countActions(c.id)}
                   </button>
                 ))}
+              </div>
+            </>
+          )}
+
+          {sceneAct && (
+            <>
+              <label className="bot-check mt8" title="勾上＝双人对唱 / 合唱：图1 传一张两人并排的合影（左一个、右一个），提示词改成 left / right 双人支路，每镜左右各分配一个动作，景别强制中景 / 中全景 / 全景（近景必然裁掉一个人）">
+                <input type="checkbox" checked={sceneDuet}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setSceneDuet(v);
+                    persist({ sceneDuet: v });
+                    if (shots.length) setNotice('双人开关已记录：已排好的分镜景别不会自动变，点「🧩 拆镜并配对场景×动作」重排一次景别才会切成中全景。直接点 ▶ 重跑也会按双人提示词执行。');
+                  }} />
+                👥 双人对唱（图1 传两人并排合影；左右各一动作，景别压中全景）
+              </label>
+              <div className="muted tiny-text mt4">
+                {sceneDuet
+                  ? '已开启：开场句改成「图1 里站着两位歌手，左边一位、右边一位」，动作拆成左右各一条，景别池切到中景 / 中全景 / 全景。图1 必须是两人并排的一张图，两人之间留一个拳头的空、别贴边——如果画面里还是只有一个人，先确认这张图里是否真的站着两个不同的人。'
+                  : '默认关（单人）。传两个人并排的合影却不勾这一项，模型会把第二个人当「多余元素」，只画一个。'}
               </div>
             </>
           )}
