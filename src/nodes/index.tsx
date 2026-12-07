@@ -1954,7 +1954,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [audioDur, setAudioDur] = useState(0);
   const [probeError, setProbeError] = useState('');
   const [start, setStart] = useState(String(nodeData?.audioStart ?? '0:00'));
-  const [per, setPer] = useState(Number(nodeData?.shotSeconds ?? 8));
+  const [per, setPer] = useState(Number(nodeData?.shotSeconds ?? 5));
   const [useSec, setUseSec] = useState(String(nodeData?.useSeconds ?? ''));
   const [count, setCount] = useState(String(nodeData?.shotCount ?? ''));
   const [mp, setMp] = useState(Number(nodeData?.megapixels ?? (stage ? 0.92 : 0.6)));
@@ -2351,7 +2351,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (story && !synopsis.trim()) { setError('先写一段故事概要，拆镜时会把它润色改写到每一镜'); return; }
     const avail = total;
     if (avail < 3) { setError('可用时长不足 3 秒，请把起点往前调或加大截取时长'); return; }
-    const perSec = Math.max(2, Math.min(20, Math.round(per) || 8));
+    const perSec = Math.max(2, Math.min(20, Math.round(per) || 5));
     let n = count.trim() ? Math.round(Number(count)) : Math.floor(avail / perSec);
     if (!Number.isFinite(n) || n < 1) n = 1;
     // 不再有 60 镜的天花板：能拆多少镜只由「可用时长」决定，下限是每镜 3 秒（per 更小时按 per）。
@@ -3461,7 +3461,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         <label>{voice ? '起点（配音）' : '截取起点（原曲）'}<input value={start} placeholder="0:00 / 1:28" onChange={(e) => setStart(e.target.value)} /></label>
         <label title={voice ? '留空＝从起点一直做到配音结尾；只想做一段就填秒数（如 16）' : '留空＝从起点一直做到歌曲结尾；只想做一段就填秒数（如 16）'}>截取时长（秒，空＝到结尾）
           <input value={useSec} placeholder={remainAll ? `到结尾 ${remainAll}s` : '—'} onChange={(e) => setUseSec(e.target.value)} /></label>
-        <label title="AudioCrop 只吃整秒；24fps 下 8 秒 = 192 帧，正好对齐 H3 的 17n+5 栅格">每镜秒数
+        <label title="AudioCrop 只吃整秒。H3 的帧栅格是 17n+5（24fps）：5 秒会落到 124 帧≈5.17 秒，尾巴多 0.17 秒；8 秒正好 192 帧，尾巴为零。默认 5 秒＝画面更密，拼接时按音频重铺即可">每镜秒数
           <input type="number" min={2} max={20} step={1} value={per}
             onChange={(e) => setPer(Number(e.target.value))} /></label>
         <label title="留空＝按每镜秒数铺满截取时长；手填＝把截取时长均分给这么多镜。没有 60 镜上限，唯一限制是每镜不少于 3 秒（每镜秒数设小于 3 时按每镜秒数）">镜数（空＝自动，不限 60）<input value={count} placeholder={`自动 ${total ? Math.floor(total / Math.max(2, per)) : '—'}`}
