@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const FFMPEG = process.env.FFMPEG_BIN || 'ffmpeg';
+const { ffmpegBin } = require('./bins.cjs');
+
+const FFMPEG = ffmpegBin();
 const FFPROBE = process.env.FFPROBE_BIN || 'ffprobe';
 
 const FONT_CANDIDATES = [

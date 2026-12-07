@@ -13,8 +13,10 @@ const { execFileSync } = require('node:child_process');
 const { comfyJson, COMFY_INPUT, COMFY_OUTPUT } = require('./workflow_lib.cjs');
 const { relightComposite } = require('./relight.cjs');
 
-const FFMPEG = process.env.FFMPEG_BIN || 'ffmpeg';
-const PY = process.env.PYTHON_BIN || 'python';
+const { pythonBin, ffmpegBin } = require('./bins.cjs');
+
+const FFMPEG = ffmpegBin();
+const PY = pythonBin();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function cacheTag(files, w, h) {

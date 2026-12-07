@@ -162,7 +162,10 @@ export const motionAllowed = (p: Piece, style: MotionStyle, energy: number) => {
 };
 
 /** 按风格 + 幅度给 n 个镜头分配运镜；同一批内景别/机位/运动三项都尽量不重复 */
-export function buildMotions(n: number, opt: { style: MotionStyle; energy: 0 | 1 | 2; seed: number }): Motion[] {
+export function buildMotions(
+  n: number,
+  opt: { style: MotionStyle; energy: 0 | 1 | 2; seed: number; sizes?: string[] },
+): Motion[] {
   // 三个维度用不同派生种子，否则同一次洗牌会让景别/机位/运动同步轮转，长片节奏会变呆板；
   // 再把风格掺进盐值，避免切换风格后每个节点的第一镜都抽到同一个机位
   const styleSalt = { mix: 0, story: 7717, emotion: 15413, stage: 23131, concert: 30977 }[opt.style];
@@ -172,7 +175,7 @@ export function buildMotions(n: number, opt: { style: MotionStyle; energy: 0 | 1
   const randM = motionRand(base + 19937);
   // 景别是风格的核心：按风格的景别池（带权重）洗牌，而不是「风格过滤后的全池等概率」。
   // 老做法里叙事/情绪风格的池子没有全景，导致整片 0 个环境镜，全是中近景。
-  const names = STYLE_SIZES[opt.style] || MOTION_SIZE.map((p) => p.name);
+  const names = (opt.sizes && opt.sizes.length ? opt.sizes : STYLE_SIZES[opt.style]) || MOTION_SIZE.map((p) => p.name);
   const bag = names.map((nm) => MOTION_SIZE.find((p) => p.name === nm)).filter(Boolean) as Piece[];
   const sizes = seqNoRepeat(bag.length ? bag : MOTION_SIZE, n, randS);
   // 机位与运动只在「风格过滤后还剩得够多」时收窄；否则宁可放宽到全池，

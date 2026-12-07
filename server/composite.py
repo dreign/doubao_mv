@@ -82,9 +82,10 @@ def main():
     fg_w = max(2, int(round(cut.size[0] * fg_h / cut.size[1])))
     # 前景比画幅还宽（双人并排、横躺主体、超宽站位）时，先按高度缩放会把人物挤出画面，
     # 并且下面 bg_patch 的负坐标切片会直接 IndexError（之前静默退回 ffmpeg，哑光精修全丢）。
-    # 这里改成「宽度优先」：宽超画幅就等比缩到画幅内，宁可人物矮一点，也不裁人、不崩。
-    if fg_w > W:
-        fg_w = W
+    # 这里改成「宽度优先」：宽超画幅就等比缩到画幅的 92%（左右各留 4% 呼吸），仍底部对齐。
+    max_w = int(round(W * 0.92))
+    if fg_w > max_w:
+        fg_w = max(2, max_w)
         fg_h = max(2, int(round(cut.size[1] * fg_w / cut.size[0])))
     rgb, a = premul_resize(cut, fg_w, fg_h)
 
@@ -124,19 +125,58 @@ def main():
         y0 = max(0, min(H - fg_h, H - fg_h - max(0, args.yoff)))
         bg_patch = bg[y0:y0 + fg_h, x0:x0 + fg_w]
     outside = a < 0.02
+
+    # ---- 2.5 主体分簇：并排双人时，光与影必须各算一份 ----
+    # 只用列方向的 alpha 质量做一维聚类：人物之间那道空隙就是谷值，天然把左右分开。
+    # 单人素材只会得到 1 簇，行为与之前完全一致。
+    colmass = a.sum(axis=0)
+    if colmass.max() > 0:
+        on = colmass > max(1e-3, float(colmass.max()) * 0.02)
+        runs, start = [], None
+        for x in range(fg_w):
+            if on[x] and start is None:
+                start = x
+            elif not on[x] and start is not None:
+                runs.append((start, x))
+                start = None
+        if start is not None:
+            runs.append((start, fg_w))
+        gap = max(2, int(round(fg_w * 0.02)))
+        merged = []
+        for r in runs:
+            if merged and r[0] - merged[-1][1] <= gap:
+                merged[-1] = (merged[-1][0], r[1])
+            else:
+                merged.append(r)
+        clusters = [r for r in merged if r[1] - r[0] >= max(4, int(round(fg_w * 0.06)))]
+    else:
+        clusters = []
+    if not clusters:
+        clusters = [(0, fg_w)]
+
     if outside.sum() > 100:
+        # 环境色偏仍按整块算：两个人同处一个场景，整体色温必须一起走
         bg_mean = bg_patch[outside].mean(axis=0)
         bg_gray = float(bg_mean.mean()) + 1e-4
         gain = (bg_mean / bg_gray) ** 0.45
         rgb = np.clip(rgb * (1 + 0.6 * (gain - 1)), 0, 1)
-        # 亮侧边缘光：取背景最亮的 2% 颜色做 rim 色
-        lum = bg_patch[outside].mean(axis=1)
-        bright = bg_patch[outside][lum >= np.quantile(lum, 0.98)].mean(axis=0)
-        side_l = float(bg_patch[outside][: len(lum) // 2].mean())
-        side_r = float(bg_patch[outside][len(lum) // 2:].mean())
-        ramp = np.linspace(1.0, 0.0, fg_w)[None, :, None] if side_l >= side_r else np.linspace(0.0, 1.0, fg_w)[None, :, None]
-        rim_band = (a * (1 - blur(a, 9)))[..., None]
-        rgb = np.clip(rgb + rim_band * ramp * np.clip(bright, 0, 1) * args.rim, 0, 1)
+        # 亮侧边缘光：逐簇算方向。整块算会把「左边人背光、右边人受光」压成同一个方向，
+        # 双人片里就会出现一人亮边一人没边、像两个光源打出来的。
+        rim_core = a * (1 - blur(a, 9))
+        for (cx1, cx2) in clusters:
+            sub_bg = bg_patch[:, cx1:cx2]
+            sub_o = outside[:, cx1:cx2]
+            if sub_o.sum() < 50:
+                continue
+            lum = sub_bg[sub_o].mean(axis=1)
+            bright = sub_bg[sub_o][lum >= np.quantile(lum, 0.98)].mean(axis=0)
+            half = max(1, len(lum) // 2)
+            side_l = float(sub_bg[sub_o][:half].mean())
+            side_r = float(sub_bg[sub_o][half:].mean())
+            n = cx2 - cx1
+            ramp = (np.linspace(1.0, 0.0, n) if side_l >= side_r else np.linspace(0.0, 1.0, n)).astype(np.float32)[None, :, None]
+            rgb[:, cx1:cx2] = np.clip(
+                rgb[:, cx1:cx2] + rim_core[:, cx1:cx2, None] * ramp * np.clip(bright, 0, 1) * args.rim, 0, 1)
 
     # 边缘再柔 0.5px：刀切感主要来自这里
     rgb_soft = blur(rgb, 0.6)
@@ -146,13 +186,21 @@ def main():
     rgb = rgb * (1 - soft_w) + rgb_soft * soft_w
     a = np.clip(a * (1 - soft_w[..., 0]) + a_soft * soft_w[..., 0], 0, 1)
 
-    # ---- 4. 脚底落影（椭圆软阴影，压暗背景而不是画灰块）----
+    # ---- 4. 脚底落影（逐簇一枚椭圆：两人并排时各有一份接触影，而不是中间一团无主暗块）----
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    cx, cy = W / 2.0, y0 + fg_h - 2
-    rx, ry = max(8.0, fg_w * 0.34), max(6.0, fg_h * 0.035)
-    sh = np.exp(-(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) * 2.2)
-    sh = blur(sh, max(2.0, fg_w * 0.02))
-    bg = bg * (1 - args.shadow * sh[..., None])
+    for (cx1, cx2) in clusters:
+        band = a[:, cx1:cx2] > 0.3
+        rows = np.where(band.any(axis=1))[0]
+        if len(rows) == 0:
+            continue
+        bottom = int(rows.max())
+        cw = float(cx2 - cx1)
+        c_cx = x0 + (cx1 + cx2) / 2.0
+        c_cy = y0 + bottom - 2
+        rx, ry = max(8.0, cw * 0.34), max(6.0, fg_h * 0.035)
+        sh = np.exp(-(((xx - c_cx) / rx) ** 2 + ((yy - c_cy) / ry) ** 2) * 2.2)
+        sh = blur(sh, max(2.0, cw * 0.02))
+        bg = bg * (1 - args.shadow * sh[..., None])
 
     # ---- 5. 合成 ----
     a3 = a[..., None]

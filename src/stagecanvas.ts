@@ -297,3 +297,112 @@ export const DEFAULT_STAGE_PROMPT_COMP =
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
   + 'Photoreal concert film, same lighting direction and palette as the reference, deep clean blacks, no overlay graphics and no extra elements.';
+
+/* ───────────────────────── 双人对唱 / 合唱 ───────────────────────── */
+
+/** 双人景别池：两个人并排时不能再进近景（近景必然裁掉一个人），
+ *  所以整池压到中全景为主，留两次中景换气、两次全景交代舞台。 */
+export const STAGE_DUET_SIZES = ['中景', '中全景', '中全景', '中全景', '中全景', '全景', '全景', '中景'];
+
+/** 双人版手部句：两个人各有一双手，不能再用单数口径（"keep both hands"会被读成一个人两只手）。 */
+export const DUET_HANDS_LINE =
+  'Each singer keeps her own hands exactly as they are in Reference image 1: the same position, the same gesture, '
+  + 'the same object if she already holds one; empty hands stay empty and closed. Add nothing to either pair of hands.';
+
+/** 双人版收尾硬约束：并排关系、不许合体/克隆/第三人。 */
+export const DUET_FRAME_LINE =
+  'The two singers share this frame for the whole shot: the one on the left and the one on the right, side by side, '
+  + 'both facing the lens. Never merge them into one body, never clone, mirror or duplicate either of them, '
+  + 'never let one step in front of or replace the other, and never add a third person.';
+
+/** 双人开场句：替换各模板里的「唯一主唱」口径。 */
+const DUET_OPEN =
+  'Reference image 1 contains the two singers of this shot, standing side by side on the stage: '
+  + 'the one on the left and the one on the right, in that left-right order and that spacing. '
+  + 'Keep both of them exactly as they appear — each face, hairstyle, outfit and silhouette unchanged — '
+  + 'both faces fully visible, clearly lit and turned toward the camera the whole time, neither turning its back. ';
+
+/** 把任意一版舞台提示词改写成双人版（确定性字符串替换，不猜模型意图）。
+ *  覆盖四条现有开场句：默认舞台、背景合成、望月、巨物。没匹配到就只在句尾补一段双人约束。 */
+export function applyDuet(prompt: string): string {
+  const repAll = (src: string, find: string, to: string) => src.split(find).join(to);
+  let t = prompt;
+  // 1) 默认舞台（图2 当场地）
+  t = t.replace(
+    /Reference image 1 is the only lead singer here: keep the same face shape, brows, eyes, nose and lips, /gi,
+    `${DUET_OPEN}`,
+  );
+  // 2) 背景合成（图1 就是整张成片）
+  t = t.replace(
+    /Reference image 1 is this shot: keep the same singer — the same face, hair, outfit and silhouette — /gi,
+    `${DUET_OPEN}`,
+  );
+  // 3) 望月 / 巨物（人物已经合进场景图）
+  t = t.replace(
+    /Reference image 1 is the only singer in this shot, already standing inside the environment shown in it: /gi,
+    `${DUET_OPEN}They are already standing inside the environment shown in Reference image 1. `,
+  );
+  t = t.replace(
+    /Reference image 1 is the only singer in this shot: keep the same face shape, brows, eyes, nose and lips, /gi,
+    `${DUET_OPEN}`,
+  );
+  // 4) 单数手部句换成双人版（不管它来自模板还是 lockHands 注入；同一句可能出现两次）
+  t = repAll(t, HANDS_LINE, DUET_HANDS_LINE);
+  // 4b) 模板里 {hands} 后面直接跟逗号（"{hands}, hair and hem lifting..."），替换后会出现「. ,」
+  t = repAll(t, `${DUET_HANDS_LINE},`, DUET_HANDS_LINE);
+
+  // 5) 开场句切走之后，原句还留着半截单数尾巴（"the face fully visible...never turning its back."），
+  //    以及巨物那句重复的脸部描述。这几段在双人版里必须整段删掉，否则提示词自相矛盾。
+  t = t.replace(/\s*keep the same face shape, brows, eyes, nose and lips,\s*/gi, ' ');
+  t = t.replace(/\s*the face fully visible(?: and)?,?\s*(?:clearly lit and )?turned toward the camera the whole time, never turning its back\.\s*/gi, ' ');
+
+  // 6) 其余单数指代统一改成复数（只改会直接导致「一个人」的措辞，不动服装/材质那类中性句）
+  const plural: [RegExp, string][] = [
+    [/place the singer inside that venue/g, 'place both singers inside that venue'],
+    [/Behind the singer the live band/g, 'Behind the singers the live band'],
+    [/so only the singer reads sharp/g, 'so only the two singers read sharp'],
+    [/the row of stage lights behind her/g, 'the row of stage lights behind them'],
+    [/Place her inside that setting as the nearest subject, sharp in the foreground, small against its scale,/g,
+      'Place both of them inside that setting as the nearest subjects, sharp in the foreground and small against its scale,'],
+    [/her platform and her body in the middle plane/g, 'their platform and their bodies in the middle plane'],
+    [/tower far above her head/g, 'tower far above their heads'],
+    [/so she reads as small inside a very large space/g, 'so they read as small inside a very large space'],
+    [/a bright rim along her shoulders and hair/g, 'a bright rim along each of their shoulders and hair'],
+    [/only the camera moves, never redesign her clothes, hair or body/g, 'only the camera moves, never redesign their clothes, hair or bodies'],
+    [/correct contact shadow where she meets the ground/g, 'correct contact shadow where each of them meets the ground'],
+    [/the environment reading huge behind her/g, 'the environment reading huge behind them'],
+    [/Keep her hairstyle, her outfit and her overall silhouette/g, 'Keep their hairstyles, outfits and overall silhouettes'],
+    [/never redesign her clothes or hair/g, 'never redesign their clothes or hair'],
+    [/the setting rising away behind her through several receding planes/g, 'the setting rising away behind them through several receding planes'],
+    [/Her clothing, its colour, its pattern and her jewellery stay exactly as in Reference image 1/g,
+      'Their clothing, its colour and pattern, and their jewellery stay exactly as in Reference image 1'],
+  ];
+  for (const [re, to] of plural) t = t.replace(re, to);
+  // 6b) 背景合成：开场句换成双人后，模板接着的小写 "and keep the venue..." 要抬成新句子
+  t = t.replace(/neither turning its back\.\s+and keep the venue/gi, 'neither turning its back. Keep the venue');
+  // 6c) 模板里 {hands} 后接小写续写（"…pair of hands. hair, sleeves and hem lifting…"），并成一句
+  t = t.replace(/Add nothing to either pair of hands\.\s*(?=[a-z])/g, 'Add nothing to either pair of hands; ');
+  t = t.replace(/\s{2,}/g, ' ').trim();
+  // 7) lockFace 追加的单数机位句也要改成双人（否则「她的脸」和「两个人」在提示词里打架）
+  t = t.replace(
+    /The camera always stays on the front side of the singer:[^.]*never a full turn away from camera\./gi,
+    'The camera always stays on the front side of both singers: both faces fully visible to the lens — front or three-quarter at most — never the back of either head, never a full turn away from camera.',
+  );
+  // 8) 巨物模板结尾的「no extra people, no crowd」会把第二个人当多余元素抹掉，改成「只这两位」
+  t = t.replace(/no extra people, no crowd, no modern objects\./gi, 'no other people in frame besides these two singers, no crowd, no modern objects.');
+  t = t.replace(/no extra people, no crowd\./gi, 'no other people in frame besides these two singers, no crowd.');
+  // 9) 收尾压一句并排约束（放最后，权重最高）
+  return `${t} ${DUET_FRAME_LINE}`;
+}
+
+/** 双人本镜段落：左右各分配一个动作，一轮内不撞招；两人共用同一句歌词（对唱也走同一句口型）。 */
+export function stageBeatEnDuet(
+  left: ActionTemplate | undefined | null,
+  right: ActionTemplate | undefined | null,
+  prop: StageProp | null,
+): string {
+  const l = left ? `The singer on the left ${left.en}.` : 'The singer on the left keeps her eyes on the lens and sings the line, shoulders loose.';
+  const r = right ? `The singer on the right ${right.en}.` : 'The singer on the right sings the same line a half beat behind her, head easing with the beat.';
+  const p = prop ? `Live detail: ${prop.en}.` : '';
+  return `Both singers open their mouths on the same syllable. ${l} ${r} ${p}`.trim();
+}
