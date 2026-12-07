@@ -123,6 +123,21 @@ export const api = {
   /** 画布预设（服务端用真实素材路径组装节点/连线） */
   preset: (id: string) => request<any>(`/api/presets/${encodeURIComponent(id)}`),
 
+  /** 同曲出片索引：按音频内容指纹记住「这首歌第几镜已经出过片」，重新拆镜时可直接标绿复用。
+   *  同一首歌的多个副本（重新导入 / 改名）指纹一致，算同一首。 */
+  songShots: (audio: string) => request<{
+    songKey: string; songName: string; updatedAt: number;
+    shots: Record<string, { url: string; name: string; start?: string; end?: string; sceneId?: string; actionId?: string; at?: number }>;
+  }>(`/api/song-shots?song=${encodeURIComponent(audio)}`),
+
+  saveSongShots: (audio: string, shots: { n: number; url?: string; name?: string; start?: string; end?: string; sceneId?: string; actionId?: string }[]) =>
+    request<{ songKey: string; count: number; changed: number }>('/api/song-shots', {
+      method: 'POST', body: JSON.stringify({ audio, shots }),
+    }),
+
+  clearSongShots: (audio: string) =>
+    request<{ songKey: string; removed: number }>(`/api/song-shots?song=${encodeURIComponent(audio)}`, { method: 'DELETE' }),
+
   /** 拼接成片：多段镜头 concat + 铺原曲起点 + 可选片名/淡入淡出 */
   stitch: (payload: {
     clips: string[]; audio: string; start: string | number;

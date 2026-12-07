@@ -1866,6 +1866,9 @@ type BotShot = {
   error?: string;
   /** 这一镜已经尝试过的次数（含首跑）：>0 说明在自动重试，重试时顺手换个种子 */
   tries?: number;
+  /** 状态来自「同曲出片索引」而不是本次运行：拆镜后按歌曲指纹自动接回来的旧产物，
+   *  界面上标成绿色可预览，点 ▶ 可以照常覆盖重跑 */
+  reused?: boolean;
   /** 双人版：本镜选用的人物（1=图1，2=图2）。单人版忽略 */
   person?: 1 | 2;
   /** 口播画布：本镜镜头类型（中景半身 / 全景全身 / 产品特写）。产品特写才喂产品参考图 */
@@ -2195,10 +2198,96 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     return () => { alive = false; };
   }, [assets.audio?.path]);
 
+  /** 同曲出片索引：按音频内容指纹（md5 前 12 位）记住「这首歌第几镜已经出过片」。
+   *  同一首歌重新导入 / 换文件名，指纹不变，算同一首；拆镜时把命中的镜直接标绿可预览。 */
+  const [songKey, setSongKey] = useState('');
+  const [songIdx, setSongIdx] = useState<Record<string, {
+    url: string; name: string; start?: string; end?: string; sceneId?: string; actionId?: string;
+  }>>({});
+  const songIdxRef = useRef(songIdx);
+  songIdxRef.current = songIdx;
+
+  useEffect(() => {
+    const p = assets.audio?.path;
+    if (!p) { setSongKey(''); setSongIdx({}); return; }
+    let alive = true;
+    api.songShots(p)
+      .then((r) => {
+        if (!alive) return;
+        setSongKey(r.songKey || '');
+        setSongIdx(r.shots || {});
+        // 一次性补录：画布里已经有出片的镜（老画布没有索引记录），按「每镜自己的音频」回写。
+        // 同一首歌的不同副本指纹相同，所以回写会落到同一条记录里；已有记录的镜不重复写。
+        const cur = r.shots || {};
+        const nodeShots: BotShot[] = (useCanvas.getState().nodes.find((n: any) => n.id === nodeId)?.data?.shots) || [];
+        const groups = new Map<string, BotShot[]>();
+        for (const s of nodeShots) {
+          if (s.status !== 'done' || !s.url) continue;
+          if (cur[String(s.n)]) continue;
+          const recAudio = s.audio || p;
+          if (!recAudio) continue;
+          if (!groups.has(recAudio)) groups.set(recAudio, []);
+          groups.get(recAudio)!.push(s);
+        }
+        if (groups.size) {
+          const jobs = [...groups.entries()].map(([audio, list]) => api.saveSongShots(
+            audio,
+            list.map((s) => ({
+              n: s.n, url: s.url, name: s.name, start: s.start, end: s.end,
+              sceneId: s.sceneId, actionId: s.actionId,
+            })),
+          ));
+          Promise.all(jobs)
+            .then(() => api.songShots(p))
+            .then((r2) => { if (alive) setSongIdx(r2.shots || {}); })
+            .catch(() => { /* 补录失败不影响当前画面 */ });
+        }
+      })
+      .catch(() => { if (alive) { setSongKey(''); setSongIdx({}); } });
+    return () => { alive = false; };
+  }, [assets.audio?.path, nodeId]);
+
+  /** 把一首歌的出片记录回填到刚拆出来的分镜上。
+   *  认定条件：镜号相同；索引里存了起始时间就必须一致（改过每镜秒数/起点就不算同一镜）；
+   *  场景与动作若两边都有也必须一致（重新配对之后不会把别的组合的旧片错挂过来）。 */
+  const applySongIdx = (list: BotShot[]): BotShot[] => {
+    const idx = songIdxRef.current || {};
+    let hitCount = 0;
+    const out = list.map((s) => {
+      const hit = idx[String(s.n)];
+      if (!hit?.url) return s;
+      if (hit.start && hit.start !== s.start) return s;
+      if (s.sceneId && hit.sceneId && s.sceneId !== hit.sceneId) return s;
+      if (s.actionId && hit.actionId && s.actionId !== hit.actionId) return s;
+      hitCount += 1;
+      return { ...s, status: 'done' as BotShotStatus, progress: 1, url: hit.url, name: hit.name, reused: true };
+    });
+    if (hitCount) {
+      setNotice(`本曲指纹 ${songKey || '—'} 命中 ${hitCount} 镜已出片的产物，已自动标绿接回（点该镜 ▶ 可照常覆盖重跑）。`);
+    }
+    return out;
+  };
+
+  /** 某一镜出片后写进同曲索引（失败不影响出片，索引只是复用缓存） */
+  const rememberShot = (shot: BotShot | undefined, primary: { url?: string; name?: string } | undefined) => {
+    if (!shot || !primary?.url) return;
+    const recAudio = shot.audio || assets.audio?.path;
+    if (!recAudio) return;
+    const rec = {
+      url: primary.url, name: primary.name || '',
+      start: shot.start || '', end: shot.end || '',
+      sceneId: shot.sceneId || '', actionId: shot.actionId || '',
+    };
+    const next = { ...(songIdxRef.current || {}), [String(shot.n)]: rec };
+    songIdxRef.current = next;
+    setSongIdx(next);
+    api.saveSongShots(recAudio, [{ n: shot.n, ...rec }])
+      .catch(() => { /* 索引写失败不阻断出片 */ });
+  };
+
   // 探测节点角色（AudioCrop / ResolutionSelector / noise_seed / VHS_VideoCombine）
   useEffect(() => {
-    if (!workflowId) return;
-    let alive = true;
+    if (!workflowId) return;    let alive = true;
     api.workflowNodes(workflowId).then((d) => {
       if (!alive) return;
       const next = { crop: '', res: '', seed: '', combine: '', sched: '' };
@@ -2343,15 +2432,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       });
       cur += len;
     }
-    setShots(list);
     setResult(null);
     setError('');
     setNotice('');
     setOpen(null);
+    // 同曲指纹回填：这首歌之前出过片的镜，直接接回来标绿（镜号 + 场景/动作都对得上才认）
+    const filled = applySongIdx(list);
+    setShots(filled);
     // 场景×动作版把这次的时间种子写回节点：界面「基准种子」与实际一致，重跑也复现这一批
     if ((sceneAct || stage || voice) && planSeed !== seed0) setSeed0(planSeed);
     persist({
-      shots: list, result: null, audioStart: start, shotSeconds: perSec, shotCount: count, useSeconds: useSec,
+      shots: filled, result: null, audioStart: start, shotSeconds: perSec, shotCount: count, useSeconds: useSec,
       megapixels: mp, steps, aspect, baseSeed: planSeed, prompt: tpl, autoStitch, title, fade, outputName,
       motionStyle, motionEnergy, scene, synopsis, retry,
       ...(voice ? { voBgOn, voBgCat, voKindMode, voProdIn } : {}),
@@ -2826,6 +2917,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             elapsed: r.elapsed, runId: r.id, error: undefined, tries: 0,
           });
           persist({ shots: list });
+          rememberShot(list[idx], primary);
           return 'done';
         }
         await sleep(1500);
@@ -3132,6 +3224,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         url: primary.url, name: primary.name, elapsed: finished.elapsed, runId: finished.id,
       });
       persist({ shots: list });
+      rememberShot(list[idx], primary);
     };
 
     const skippedN: number[] = [];
@@ -3228,6 +3321,38 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   };
 
   const stop = () => { cancelRef.current = true; };
+
+  /** 断开本曲关联：清掉这首歌指纹下的出片记录，标绿的镜回到未生成状态。
+   *  只清索引，不动 outputs 里已经生成的视频文件，也不动本次画布里真正跑出来的镜（只把 reused 的那些还原）。 */
+  const resetSongLink = async () => {
+    const p = assets.audio?.path;
+    if (!p) { setError('还没有选歌曲'); return; }
+    const key = songKey || '本曲';
+    const okGo = window.confirm(
+      `断开「${key}」的出片关联？\n\n`
+      + '· 分镜里标绿的那些（同指纹复用来的）会回到未生成状态\n'
+      + '· outputs 里已生成的视频文件不会被删除\n'
+      + '· 之后重新生成会写入一份新的记录',
+    );
+    if (!okGo) return;
+    try {
+      const r = await api.clearSongShots(p);
+      songIdxRef.current = {};
+      setSongIdx({});
+      const next = shots.map((s) => (s.reused
+        ? {
+          ...s, status: 'idle' as BotShotStatus, reused: undefined,
+          url: undefined, name: undefined, progress: undefined, runId: undefined, elapsed: undefined, error: undefined,
+        }
+        : s));
+      setShots(next);
+      persist({ shots: next });
+      setError('');
+      setNotice(`已断开本曲关联（清掉 ${r.removed} 镜记录）。标绿的分镜恢复未生成，可以重新生成。`);
+    } catch (e: any) {
+      setError(`断开失败：${e?.message || '未知原因'}`);
+    }
+  };
   const readyToStitch = shots.length > 0 && shots.every((s) => s.status === 'done');
   /** 还没收片的镜头（idle/error/paused/skipped），「继续生成」只跑这些 */
   const pendingIdx = shots.map((s, i) => (s.status === 'done' ? -1 : i)).filter((i) => i >= 0);
@@ -3967,17 +4092,27 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <button className="btn" onClick={rerollPairs} disabled={busy}
             title="保留每镜的区间、种子与运镜，只把这一批「场景 × 动作」重新配对（整批不撞已用过的组合）">🎲 重新配对</button>
         )}
+        {shots.length > 0 && (
+          <button className="btn" onClick={resetSongLink} disabled={busy || !assets.audio?.path}
+            title="断开本曲指纹与已生成分镜的关联：清掉这首歌的出片记录，标绿的分镜回到未生成状态（不删 outputs 里的视频文件）">🔗 重置关联</button>
+        )}
         {shots.length > 0
           ? <span className="muted tiny-text">
               基准种子 {seed0} · {steps} 步/{mp}MP · 共 ≈ {estLabel}
             </span>
           : total > 0 && <span className="muted tiny-text">≈ {Math.max(1, Math.floor(total / Math.max(2, per)))} 镜 × {Math.max(2, per)}s</span>}
+        {!!songKey && (
+          <span className="muted tiny-text"
+            title="按音频内容算的指纹：同一首歌重新导入 / 换文件名，指纹不变，已出片的分镜会自动标绿接回来">
+            ♪ 本曲 {songKey} · 已记录 {Object.keys(songIdx).length} 镜
+          </span>
+        )}
       </div>
 
       {shots.length > 0 && (
         <div className="bot-list">
           {shots.map((s, i) => (
-            <div className={`bot-shot ${s.status}`} key={`${s.n}-${s.start}`}>
+            <div className={`bot-shot ${s.status}${s.reused ? ' reused' : ''}`} key={`${s.n}-${s.start}`}>
               <div className="bot-shot-head">
                 <span className={`bot-dot ${s.status}`} />
                 <b className="bot-shot-title">{s.label}</b>
@@ -4019,8 +4154,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               )}
               {s.status === 'done' && (
                 <div className="bot-shot-meta">
-                  ✅ {s.elapsed ? `${s.elapsed}s · ` : ''}{s.name || '已完成'}
+                  {s.reused ? '♻ 本曲已出片' : '✅'} {s.elapsed ? `${s.elapsed}s · ` : ''}{s.name || '已完成'}
                   {s.url && <a href={mediaUrl(s.url)} target="_blank" rel="noreferrer">预览</a>}
+                  {s.reused && <span className="muted tiny-text" title="来自同曲指纹索引：这首歌之前跑过这一镜，直接接回来了；点该镜 ▶ 会用当前参数重新生成">同指纹复用</span>}
                 </div>
               )}
               {s.status === 'error' && <div className="bot-shot-meta err">{s.error}</div>}

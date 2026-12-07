@@ -18,6 +18,7 @@ const { compositeStage, cutoutOnGray } = require_('./stage_composite.cjs');
 const { relightComposite } = require_('./relight.cjs');
 const { generateBackdrop } = require_('./backdrop.cjs');
 const { probeMedia } = require_('./bins.cjs');
+const { createSongIndex } = require_('./songindex.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -34,6 +35,8 @@ const PY = process.env.PYTHON_BIN || 'python';
 for (const d of [WORKSPACE, ASSETS, JOBS, OUTPUTS, WORKFLOW_RUNS]) fs.mkdirSync(d, { recursive: true });
 
 const wfRuns = wfLib.createRunStore(WORKFLOW_RUNS);
+/** 同曲出片索引：按音频内容指纹记住「哪首歌的第几镜已经出过片」 */
+const songIdx = createSongIndex(path.join(WORKSPACE, 'song_shots.json'));
 let wfScanCache = { at: 0, data: null };
 
 /** 扫描 ComfyUI 工作流目录，补上节点数与可绑定槽位；结果缓存 30s */
@@ -366,8 +369,30 @@ async function api(req, res, url) {
     }
   }
 
-  if (p === '/api/health' && req.method === 'GET') {
-    let comfy = false;
+  // 同曲出片索引：GET 读（?song=音频路径）、POST 写（{audio, shots:[{n,url,name,sceneId,actionId}]）、
+  // DELETE 断开（?song=音频路径）。指纹按文件内容算，同一首歌的副本/改名文件算作同一首。
+  if (p === '/api/song-shots') {
+    const raw = url.searchParams.get('song') || '';
+    const file = raw.startsWith('/media/')
+      ? path.join(WORKSPACE, decodeURIComponent(raw.slice('/media/'.length)))
+      : raw;
+    if (req.method === 'POST') {
+      const b = await readBody(req);
+      const audio = String(b.audio || '');
+      if (!audio || !fs.existsSync(audio)) return fail(res, `音频不存在：${audio}`, 404);
+      try {
+        const r = songIdx.put(audio, b.shots || []);
+        return ok(res, { ...r, songKey: r.songKey, saved: true });
+      } catch (e) { return fail(res, `写索引失败：${e.message}`); }
+    }
+    if (!file || !fs.existsSync(file)) return fail(res, `音频不存在：${raw || '(空)'}`, 404);
+    if (req.method === 'DELETE') {
+      try { return ok(res, songIdx.clear(file)); } catch (e) { return fail(res, `断开失败：${e.message}`); }
+    }
+    try { return ok(res, songIdx.get(file)); } catch (e) { return fail(res, `读索引失败：${e.message}`); }
+  }
+
+  if (p === '/api/health' && req.method === 'GET') {    let comfy = false;
     try {
       const r = await fetch('http://127.0.0.1:8188/system_stats', { signal: AbortSignal.timeout(2500) });
       comfy = r.ok;

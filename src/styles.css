@@ -380,6 +380,8 @@ textarea.wf-input { resize: vertical; line-height: 1.35; }
 .bot-shot.running { border-color: #fbbf24; background: #fffbeb; }
 .bot-shot.paused { border-color: #fdba74; background: #fff7ed; }
 .bot-shot.done { border-color: #bbf7d0; background: #f0fdf4; }
+/* 同曲指纹复用来的旧产物：左侧绿条 + 更实的绿底，和「本次真跑出来」的镜像区分开 */
+.bot-shot.reused { border-color: #86efac; background: #ecfdf5; box-shadow: inset 3px 0 0 #22c55e; }
 .bot-shot.error { border-color: #fecaca; background: #fef2f2; }
 /* skipped：自动重试次数用尽后被跳过的镜，用灰虚线表示「略过、可补」 */
 .bot-shot.skipped { border-color: #cbd5e1; border-style: dashed; background: #f8fafc; opacity: .92; }
