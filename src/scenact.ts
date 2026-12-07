@@ -18,7 +18,7 @@
  */
 
 import { motionRand, shuffle, MOTION_SIZE, MOTION_ANGLE, MOTION_MOVE, type Motion } from './motion';
-import type { ActionTemplate, Category, SceneTemplate } from './scenact/meta';
+import type { ActionTemplate, Category, SceneTemplate, SizeHint } from './scenact/meta';
 import { SCENES_SPACE } from './scenact/scenes.space';
 import { SCENES_MYTH } from './scenact/scenes.myth';
 import { SCENES_SURREAL } from './scenact/scenes.surreal';
@@ -208,8 +208,13 @@ const SIZE_ORDER = MOTION_SIZE.map((p) => p.name);
  * 所以按场景的 sizeHint 定下限（地标 中全景 / 全景），没设的兜底到「半身中景」——
  * 脸仍清晰、环境还在、动作有空间。只改景别及其文字，机位与运动不动；已经够远就原样返回。
  */
-export function sceneMotion(m: Motion, sceneId?: string): Motion {
-  const hint = SCENE_TEMPLATES.find((s) => s.id === sceneId)?.sizeHint || '半身中景';
+export function sceneMotion(m: Motion, sceneId?: string, opt?: { ignoreHint?: boolean; cap?: SizeHint }): Motion {
+  // 舞台风格：脸优先，不认场景下限。以前这里会把「近景/半身」按场景 hint 一律抬成全景，
+  // 结果选了「🏛 舞台」反而满屏全景、脸糊成一片（180 个场景里 176 个带 hint，其中 123 个 ≥ 全景）。
+  if (opt?.ignoreHint) return m;
+  let hint = SCENE_TEMPLATES.find((s) => s.id === sceneId)?.sizeHint || '半身中景';
+  // cap：只压上限，别让 hint 把镜头推得比 cap 更远；cap 比当前景别还近时等于不抬
+  if (opt?.cap && SIZE_ORDER.indexOf(hint) > SIZE_ORDER.indexOf(opt.cap)) hint = opt.cap;
   const cur = MOTION_SIZE.find((p) => p.text === m.size);
   const want = MOTION_SIZE.find((p) => p.name === hint);
   if (!cur || !want) return m;

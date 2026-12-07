@@ -2355,6 +2355,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const planSeed = (sceneAct || stage || voice) ? (rerollSeed ?? freshSeed()) >>> 0 : seed0;
     const duetSizes = stage && stageDuet ? STAGE_DUET_SIZES : undefined;
     const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: planSeed, sizes: duetSizes });
+    // 「🏛 舞台」运镜风格下不再让场景 sizeHint 抬景别：脸优先，否则沙丘/雪山/火山口这类场景
+    // 会把池子里的近景全抬成全景（180 个场景里 123 个 hint ≥ 全景），排出来满屏远景。
+    const stageSizeOpt = sceneAct && motionStyle === 'stage' ? { ignoreHint: true } : undefined;
     // 故事扩写：一段概要 → n 段逐镜故事，同 seed 可复现
     const beats = story ? expandStory(synopsis, n, planSeed, motions.map((m) => m.size)) : [];
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
@@ -2384,7 +2387,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const prop: StageProp | null = stageBeats[i]?.prop || null;
       const vo = voPlans[i];
       const voScene = voScenePlans[i];
-      const m0 = voice ? (vo?.motion || motions[i]) : sceneAct ? sceneMotion(motions[i], pair?.sceneId) : motions[i];
+      const m0 = voice ? (vo?.motion || motions[i]) : sceneAct ? sceneMotion(motions[i], pair?.sceneId, stageSizeOpt) : motions[i];
       // 巨物/望月/融合的场地里没人也没乐队：把依赖人群的机位运动换成空场版，避免提示词自相矛盾
       const m = stage && stageBgMode !== 'ref' ? emptyStageMotion(m0) : m0;
       // 双人版：镜1图1、镜2图2、镜3图1…依次交替，随后每镜可手动改
@@ -2511,7 +2514,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       style: motionStyle, energy: motionEnergy, seed: freshSeed(),
       sizes: stage && stageDuet ? STAGE_DUET_SIZES : undefined,
     });
-    const next = shots.map((s, i) => ({ ...s, ...applyMotion(s, sceneAct ? sceneMotion(ms[i], s.sceneId) : ms[i]) }));
+    const next = shots.map((s, i) => ({
+      ...s,
+      ...applyMotion(s, sceneAct
+        ? sceneMotion(ms[i], s.sceneId, motionStyle === 'stage' ? { ignoreHint: true } : undefined)
+        : ms[i]),
+    }));
     setShots(next);
     persist({ shots: next });
   };
@@ -2537,8 +2545,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         sizes: stage && stageDuet ? STAGE_DUET_SIZES : undefined,
       })[0];
     }
-    // 场景×动作版：按场景的景别下限（地标要够远）把镜头拉开，动作幅度也吃得下
-    if (sceneAct) m = sceneMotion(m, shot.sceneId);
+    // 场景×动作版：按场景的景别下限（地标要够远）把镜头拉开，动作幅度也吃得下；
+    // 但「🏛 舞台」风格例外——脸优先，不认场景下限，否则单镜一换就跳到全景
+    if (sceneAct) m = sceneMotion(m, shot.sceneId, motionStyle === 'stage' ? { ignoreHint: true } : undefined);
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyMotion(s, m) } : s));
     setShots(next);
     persist({ shots: next });
