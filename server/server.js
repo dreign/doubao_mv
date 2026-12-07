@@ -17,6 +17,7 @@ const { stitch } = require_('./stitch.cjs');
 const { compositeStage, cutoutOnGray } = require_('./stage_composite.cjs');
 const { relightComposite } = require_('./relight.cjs');
 const { generateBackdrop } = require_('./backdrop.cjs');
+const { probeMedia } = require_('./bins.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -350,19 +351,15 @@ async function api(req, res, url) {
       : raw;
     if (!file || !fs.existsSync(file)) return fail(res, `文件不存在：${raw}`, 404);
     try {
-      const out = execFileSync('ffprobe', [
-        '-v', 'error', '-show_entries', 'format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate',
-        '-of', 'json', file,
-      ], { encoding: 'utf8', timeout: 60000 });
-      const j = JSON.parse(out || '{}');
-      const v = (j.streams || []).find((s) => s.codec_type === 'video') || {};
-      const a = (j.streams || []).find((s) => s.codec_type === 'audio') || {};
+      // ffprobe 在 PATH 里经常没有（这机器就没有），bins.cjs 会先找 ffprobe，
+      // 找不到就用 ffmpeg -i 的 stderr 解析，字段口径一致
+      const j = probeMedia(file);
       return ok(res, {
         file, name: path.basename(file),
-        duration: Number(j.format && j.format.duration) || 0,
-        size: Number(j.format && j.format.size) || 0,
-        video: v.codec_name ? { codec: v.codec_name, width: v.width, height: v.height, fps: v.r_frame_rate } : null,
-        audio: a.codec_name ? { codec: a.codec_name } : null,
+        duration: j.duration || 0,
+        size: j.size || 0,
+        video: j.video,
+        audio: j.audio,
       });
     } catch (e) {
       return fail(res, `探测失败：${String(e.stderr || e.message).slice(-400)}`);

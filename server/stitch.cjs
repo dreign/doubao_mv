@@ -5,10 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { ffmpegBin } = require('./bins.cjs');
+const { ffmpegBin, probeMedia } = require('./bins.cjs');
 
 const FFMPEG = ffmpegBin();
-const FFPROBE = process.env.FFPROBE_BIN || 'ffprobe';
 
 const FONT_CANDIDATES = [
   process.env.MV_FONT_PATH,
@@ -20,17 +19,12 @@ const FONT_CANDIDATES = [
 const safeName = (name) => String(name).replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, '_').slice(-120);
 
 function probe(file) {
-  const out = execFileSync(FFPROBE, [
-    '-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=width,height', '-show_entries', 'format=duration',
-    '-of', 'json', file,
-  ], { encoding: 'utf8', timeout: 60000 });
-  const j = JSON.parse(out);
-  const s = (j.streams || [])[0] || {};
+  // 走 bins.cjs：有 ffprobe 用它，没有就用 ffmpeg -i 解析（这台机器 PATH 里没有 ffprobe）
+  const j = probeMedia(file);
   return {
-    width: Number(s.width) || 0,
-    height: Number(s.height) || 0,
-    duration: Number(j.format && j.format.duration) || 0,
+    width: (j.video && j.video.width) || 0,
+    height: (j.video && j.video.height) || 0,
+    duration: j.duration || 0,
   };
 }
 
