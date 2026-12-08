@@ -264,8 +264,20 @@ export function emptyStageMotion(m: Motion): Motion {
   return { ...m, text: m.text.replace(piece.text, swap), move: swap };
 }
 
+/** 「图2 场地」版的乐队句：单独成常量，方便关掉乐队时整段摘掉（不留半截单数尾巴）。 */
+export const BAND_LINE_PLATE =
+  'Behind the singer the live band is clearly playing on the same stage: the drummer striking the kit with both arms, '
+  + 'the guitarist strumming, bass and keys moving with the tempo, their bodies working while their faces stay soft and angled away from the lens so only the singer reads sharp. ';
+
+/** 「语词造景」版的乐队句：措辞与 PLATE 版不同（站位描述在场景句里），单独一份便于整段摘除。 */
+export const BAND_LINE_SCENE =
+  'Behind her, further back and slightly darker, the live band is clearly playing on the same stage: '
+  + 'the drummer striking the kit with both arms, the guitarist strumming, bass and keys moving with the tempo, '
+  + 'their bodies working while their faces stay angled away from the lens so only the singer reads sharp. ';
+
 /** 舞台画布默认提示词（全英文，按 02 §0：中文会被 H3 当台词念出来）。
- *  人物句写死脸，图2 句写死场地；乐队的演奏写进每一镜，避免背景变成静止的布景板。 */
+ *  人物句写死脸，图2 句写死场地；乐队的演奏写进每一镜，避免背景变成静止的布景板。
+ *  乐队与大屏可由 applyStageSet 整段摘掉（界面两个复选框）。 */
 export const DEFAULT_STAGE_PROMPT =
   'Reference image 1 is the only lead singer here: keep the same face shape, brows, eyes, nose and lips, '
   + 'the face fully visible and turned toward the camera the whole time, never turning its back. '
@@ -273,8 +285,7 @@ export const DEFAULT_STAGE_PROMPT =
   + 'backdrop and LED wall, truss and lighting rig, stage floor, barrier and the audience exactly as they appear, '
   + 'place the singer inside that venue at its own scale and perspective, and never reuse the background, room or setting of Reference image 1. '
   + '{hands} '
-  + 'Behind the singer the live band is clearly playing on the same stage: the drummer striking the kit with both arms, '
-  + 'the guitarist strumming, bass and keys moving with the tempo, their bodies working while their faces stay soft and angled away from the lens so only the singer reads sharp. '
+  + BAND_LINE_PLATE
   + '{story} '
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
@@ -513,9 +524,7 @@ export const DEFAULT_STAGE_PROMPT_SCENE =
   + 'The venue is built from this description and nothing else: {scene} '
   + 'Place her on that stage as the nearest subject, her body filling the lower two thirds of the frame, '
   + 'standing on the stage floor with correct perspective and a soft contact shadow under her feet. '
-  + 'Behind her, further back and slightly darker, the live band is clearly playing on the same stage: '
-  + 'the drummer striking the kit with both arms, the guitarist strumming, bass and keys moving with the tempo, '
-  + 'their bodies working while their faces stay angled away from the lens so only the singer reads sharp. '
+  + BAND_LINE_SCENE
   + 'The truss rig, the LED wall and the cabinets recede behind her in three clear planes, '
   + 'beams and haze cutting through them, so the stage reads deep instead of a flat painted backdrop. '
   + '{hands} '
@@ -540,3 +549,47 @@ export const DEFAULT_SCENEACT_PROMPT_COMP =
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
   + 'Photoreal, cinematic grading, same lighting direction and palette as Reference image 1, '
   + 'no zoom, no overlay graphics.';
+
+
+/* ───────────────────────── 背景乐队 / 大屏 开关 ───────────────────────── */
+
+/** 关掉乐队时替换进去的句子：正向描述空舞台，不写「no band / 无人」这类名词否定（会被模型反向强化）。
+ *  刻意不带人称代词，双人版照样成立。 */
+export const BARE_STAGE_LINE =
+  'The back of the stage stands open and bare: the rig, the floor and the drifting haze. ';
+
+/** 舞台天空/地屏之外的「大屏」各种写法 → 素背景。 */
+const MATTE_BACKDROP = 'a matte fabric backdrop behind the stage';
+
+/**
+ * 舞台画布的「背景乐队 / 背景大屏」开关：在提示词层面整体摘句，不做否定堆叠。
+ * - band=false：三版乐队句（语词造景 / 图2 场地 / 双人改写版）整段换成空舞台句，不留半截单数尾巴；
+ * - screen=false：LED 大屏的各种提法（场景句里的长句、"backdrop and LED wall"、"the LED wall"）换成哑光布景。
+ * 幂等：已经摘过的提示词再跑一遍只会再换一次同样的词，不会叠加。
+ * 注意在 vocalize（双人改写）之前调用，才能命中模板里的原始单数句。
+ */
+export function applyStageSet(prompt: string, band: boolean, screen: boolean): string {
+  let t = prompt;
+  if (!band) {
+    const variants = [
+      BAND_LINE_SCENE,
+      BAND_LINE_SCENE.replace('Behind her,', 'Behind both of them,').replace('so only the singer reads sharp', 'so only the two singers read sharp'),
+      BAND_LINE_PLATE,
+      BAND_LINE_PLATE.replace('Behind the singer', 'Behind the singers').replace('so only the singer reads sharp', 'so only the two singers read sharp'),
+    ];
+    for (const v of variants) t = t.split(v).join(BARE_STAGE_LINE);
+    // 兜底：手改过模板、句子有微小差异的，按「Behind … live band … sharp.」整段摘掉
+    t = t.replace(/Behind [^.]*live band[^]*?reads? sharp\.\s*/gi, BARE_STAGE_LINE);
+  }
+  if (!screen) {
+    t = t.replace(
+      'a long LED wall behind the singer showing abstract bars of light',
+      MATTE_BACKDROP,
+    );
+    t = t.replace('backdrop and LED wall, truss and lighting rig', 'backdrop, truss and lighting rig');
+    t = t.replace(/the LED wall/gi, 'the matte backdrop');
+    t = t.replace(/\bLED wall\b/gi, 'matte backdrop');
+    t = t.replace(/LED screen/gi, 'matte backdrop');
+  }
+  return t.replace(/\s{2,}/g, ' ').trim();
+}

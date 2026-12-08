@@ -49,7 +49,7 @@ import {
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
   STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet, sceneBeatDuet,
   stageBeatEnChorus, applyChorus, STAGE_PLAIN_SCENE, stageSceneTextOf,
-  DEFAULT_STAGE_PROMPT_SCENE, DEFAULT_SCENEACT_PROMPT_COMP,
+  DEFAULT_STAGE_PROMPT_SCENE, DEFAULT_SCENEACT_PROMPT_COMP, applyStageSet,
   lockFace, lockHands, type StageProp,
 } from '../stagecanvas';
 
@@ -2082,6 +2082,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 舞台光重打光（实验）：先用 Qwen 改图把定妆照改成舞台侧逆光，再抠图合成。
    *  好处是光向统一、全片同一张脸；代价是改图会重画一部分衣料（默认关，勾了先看一张再决定）。 */
   const [stageRelight, setStageRelight] = useState(!!nodeData?.stageRelight);
+  /** 背景陈设：乐队与 LED 大屏。默认都开（原来是写死在模板里的），关掉就把对应句子整段摘掉。 */
+  const [stageBand, setStageBand] = useState(nodeData?.stageBand !== false);
+  const [stageScreen, setStageScreen] = useState(nodeData?.stageScreen !== false);
   /** 景模式（应用到舞台画布 / 场景×动作画布）：
    *  - prompt（语词造景，默认）：不出空背景、不合成，场景只写进提示词，模型每镜自己搭；
    *  - plate（像素锁景）：先把场景落成一张 1080P 空背景图，再把人物合成进去，场地由像素锁定。 */
@@ -2129,6 +2132,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [voCutout, setVoCutout] = useState(String(nodeData?.voCutout || ''));
   const [voCutoutSrc, setVoCutoutSrc] = useState(String(nodeData?.voCutoutSrc || ''));
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
+  /** 背景陈设收口：舞台画布按两个复选框摘掉乐队/大屏句（场景动作画布不做这件事）。
+   *  必须排在双人改写之前——模板里的乐队句是单数原样，改写后措辞会变、摘不干净。 */
+  const stageSetOf = (p: string): string => (stage ? applyStageSet(p, stageBand, stageScreen) : p);
   /** 演唱形式收口：单人原样返回；对唱走 applyDuet；合唱先对唱再改成同向同步版。
    *  拆镜、重抽动作、逐镜重跑三处都用它，保证界面里看到的＝实际提交的那一段。 */
   const vocalize = (p: string): string => {
@@ -2444,7 +2450,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, sceneDuet ? duetPickOpts : pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
-    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn) : [];
+    // 关掉背景大屏后，「LED 大屏」这件现场道具会把屏幕又塞回画面，直接在本镜把它排掉
+    const noScreenProp = <T extends { prop?: StageProp | null }>(b: T): T =>
+      (!stageScreen && b.prop?.id === 'led-wall' ? { ...b, prop: null } : b);
+    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn).map(noScreenProp) : [];
     // 双人：右边那位单独排一套动作（换一根盐），两人同一镜不会撞同一个招
     const stageBeatsR = stage && stageDuet
       ? planStageBeats(n, (planSeed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, stageActsOn, false)
@@ -2526,7 +2535,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         n: i + 1,
         label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? (sceneChorus ? ' · 合唱' : ' · 对唱') : ''}${stage && stageDuet ? (stageChorus ? ' · 合唱' : ' · 对唱') : ''}${(stage || sceneAct) ? (stage ? (stageMode === 'plate' ? ' · 锁景' : ' · 造景') : (sceneMode === 'plate' ? ' · 锁景' : ' · 造景')) : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·造景·空镜' : sbShot.mode === 'pose' ? '·造景·姿态' : '·锁景·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
-        prompt: vocalWrap(styled),
+        prompt: vocalWrap(stageSetOf(styled)),
         motion: mUsed.text,
         motionLabel: mUsed.label,
         seed: planSeed + i,
@@ -2616,7 +2625,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const dutchOf = (txt: string) => /荷兰倾斜|荷兰式|dutch tilt/i.test(txt);
     const swapped = cutOf(shot.motion || '') !== cutOf(m.text) || dutchOf(shot.motion || '') !== dutchOf(m.text);
     // 双人：重拼出来的模板又是单数开场句，重排运镜后必须再过一遍双人改写
-    const duetFix = (p: string) => vocalize(p);
+    const duetFix = (p: string) => vocalize(stageSetOf(p));
     return {
       label: voice ? `镜${shot.n} · ${VO_KIND_CN[shot.voKind || 'half']}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`
         : `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
@@ -2832,9 +2841,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
-      prompt: vocalize(applyStyle(shot.story && shot.prompt.includes(shot.story)
+      prompt: vocalize(stageSetOf(applyStyle(shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || '')),
+        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''))),
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
   };
@@ -2856,9 +2865,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
       // 按模板重拼会带回「唯一的歌手」这种单数开场句，双人版必须再走一遍双人改写（幂等）
-      prompt: vocalize(applyStyle(shot.story && shot.prompt.includes(shot.story)
+      prompt: vocalize(stageSetOf(applyStyle(shot.story && shot.prompt.includes(shot.story)
         ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || '')),
+        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''))),
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
   };
@@ -2870,7 +2879,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 按当前复选框重排整片：勾掉的那类元素直接清空；区间、种子、运镜不动 */
   const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0) => {
     if (!stage || !shots.length) return;
-    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn);
+    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn)
+      .map((b) => (!stageScreen && b.prop?.id === 'led-wall' ? { ...b, prop: null } : b));
     // 双人：右边那位另排一套动作，两人同镜不撞招
     const planR = stageDuet
       ? planStageBeats(shots.length, (seed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, false)
@@ -3463,7 +3473,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       if (stage) submitPrompt = lockFace(lockHands(submitPrompt));
       // 双人：在锁脸/锁手之后统一改写（换开场句、换复数手部句、换 lockFace 那句单数机位句、抹掉「no extra people」）。
       // 拆镜时已经转过一次，这里再走一遍是给「手改过提示词 / 重跑旧镜」兜底，函数本身幂等。
-      submitPrompt = vocalize(submitPrompt);
+      submitPrompt = vocalize(stageSetOf(submitPrompt));
 
       // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
       // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
@@ -4135,6 +4145,31 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 {stageMode === 'prompt'
                   ? '当前＝语词造景：只提交图1（人物），场地写进提示词。下面的「背景来源」此时只决定<b>用哪一套场景词</b>，不生成图。'
                   : '当前＝像素锁景：先出空景 → 合成人物 → 只提交合成图。下面的「背景来源」决定空景从哪来。'}
+              </div>
+              <div className="lib-head mt8">🎛 背景陈设</div>
+              <label className="bot-check" title="勾上＝主唱身后有一支正在演奏的现场乐队（鼓手、吉他、贝斯、键盘），乐手只做虚化背景不抢脸；不勾＝主唱身后只有灯光架、地台与烟雾，整片是独唱">
+                <input type="checkbox" checked={stageBand}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setStageBand(v);
+                    persist({ stageBand: v });
+                  }} />
+                🎸 背景乐队（身后同一舞台演奏）
+              </label>
+              <label className="bot-check" title="勾上＝舞台后方有一面 LED 大屏 / 屏幕墙；不勾＝换成哑光布景板，画面里没有任何屏幕，避免屏上出现文字或杂乱画面">
+                <input type="checkbox" checked={stageScreen}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setStageScreen(v);
+                    persist({ stageScreen: v });
+                  }} />
+                🖥 背景大屏（LED 墙 / 屏幕）
+              </label>
+              <div className="muted tiny-text mt4">
+                改这两项不重排分镜：已排镜直接点 ▶ 重跑就按新设置改写提示词；要整片统一就点「🎲 重排动作」或重新拆镜。
+                {stageMode === 'plate'
+                  ? ' 像素锁景时场地来自合成像素，这两项只能改提示词对场地的描述，能不能真去掉取决于背景图里有没有。'
+                  : ''}
               </div>
               <div className="lib-head mt8">🖼 背景来源</div>
               <div className="lib-chips">
