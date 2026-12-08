@@ -2484,7 +2484,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·空镜' : sbShot.mode === 'pose' ? '·姿态' : '·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·造景·空镜' : sbShot.mode === 'pose' ? '·造景·姿态' : '·锁景·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
         prompt: duetOn ? applyDuet(styled) : styled,
         motion: mUsed.text,
@@ -3903,7 +3903,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             <div className="muted tiny-text mt4" style={{ color: '#7fe3a1' }}>
               识别到分镜表：镜号＝镜序，时长＝这一镜秒数，画面描述＝场景与人物环境，动作描述＝这一镜身体的表演（这句会顶掉通用动线写进提示词）。
               没写时长就按「每镜秒数」走；列按表头名认，顺序可换，也可以只写 镜号 / 画面描述 / 动作描述 三列。
-              空镜（描述里没有人）只出背景图；躺 / 坐 / 抬臂 / 翻身这类姿态不合成人物，改由模型按描述自搭；站 / 走才走首尾帧合成。
+              空镜（描述里没有人）→ 造景·空镜，只出背景图；躺 / 坐 / 抬臂 / 翻身这类姿态 → 造景·姿态，人物图当参考，场景由模型按描述现搭；站 / 走 → 锁景·首尾帧，先出空背景再合成两帧。
+              （造景＝景只在文字里，每镜现搭，跨镜可能不连戏；锁景＝景已落成像素，所有镜都在这个空间里演，跨镜一致。）
             </div>
           ) : null}
           <label className="bot-line" style={{ alignItems: 'flex-start', gap: 8 }}
