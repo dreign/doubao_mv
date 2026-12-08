@@ -701,7 +701,7 @@ export function AnalyzeNode() {
         lyrics: params.useLyrics ? (assets.lyrics?.path || null) : null,
         duration: 0, // 强制整首歌曲时长
         maxShots: params.maxShots,
-        shotSeconds: 5.17,
+        shotSeconds: 5,
         scene: params.scene,
         useLyrics: params.useLyrics,
         seed: params.seed,

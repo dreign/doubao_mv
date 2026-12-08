@@ -217,7 +217,7 @@ function Canvas() {
       const analysis = await api.analyze({
         image: s.assets.image!.path, audio: s.assets.audio!.path,
         lyrics: s.params.useLyrics ? (s.assets.lyrics?.path || null) : null,
-        duration: 0, maxShots: s.params.maxShots, shotSeconds: 5.17,
+        duration: 0, maxShots: s.params.maxShots, shotSeconds: 5,
         scene: s.params.scene, useLyrics: s.params.useLyrics, seed: s.params.seed,
       });
       useCanvas.getState().setAnalysis(analysis);
