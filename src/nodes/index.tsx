@@ -4158,9 +4158,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           )}
           <div className="bot-stat" style={{ marginTop: 8 }}>
             {sceneAct && <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>}
-            {stage ? <span>动作 歌手身段+舞蹈 {countActions('vocal') + countActions('dance')}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}
+            {stage ? <span>身段 {countActions('vocal')} · 表情 {countActions('face')} · 舞蹈 {countActions('dance')}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}
             {stage && <span>道具 {STAGE_PROPS.length}</span>}
-            {stage && <span className="bot-stat-hi">动作 / 道具勾上即每镜都有</span>}
+            {stage && <span className="bot-stat-hi">动作 / 表情 / 道具勾上即每镜都有</span>}
             {sceneAct && <span>组合 {SCENE_ACTION_COMBOS}</span>}
             {shots.length > 0 && <span className="bot-stat-hi">已排 {shots.length} 镜</span>}
           </div>
@@ -4541,8 +4541,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   ))}
                 </>
               )}
-              <div className="lib-head mt8">🎙 动作 {stage ? countActions('vocal') + countActions('dance') : ACTION_TEMPLATES.length} 个（每个都带脸）· {stage ? '歌手身段 + 舞蹈律动' : '按类别'}</div>
-              {(stage ? ACTION_CATEGORIES.filter((c) => c.id === 'vocal' || c.id === 'dance') : ACTION_CATEGORIES).map((c) => (
+              <div className="lib-head mt8">🎙 动作 {stage ? countActions('vocal') + countActions('dance') + countActions('face') : ACTION_TEMPLATES.length} 个（每个都带脸）· {stage ? '歌手身段 + 表情控制 + 舞蹈律动' : '按类别'}</div>
+              {(stage ? ACTION_CATEGORIES.filter((c) => c.id === 'vocal' || c.id === 'dance' || c.id === 'face') : ACTION_CATEGORIES).map((c) => (
                 <div key={c.id}>
                   <div className="muted tiny-text mt4">{c.emoji} <b>{c.name}</b>（{countActions(c.id)}）· {c.tip}</div>
                   <div className="lib-list">
