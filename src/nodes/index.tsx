@@ -1927,8 +1927,12 @@ type BotShot = {
   ffScale?: { from: number; to: number };
   /** 分镜表驱动的三档：empty 只出空景 / pose 人物与场景分两图喂 / stand 抠人合成首尾帧 */
   ffMode?: 'empty' | 'pose' | 'stand';
-  /** 表里的画面描述与口播短句（界面展示；口播不写进提示词，免得被念出来） */
+  /** 表里的画面描述、动作描述与口播短句（界面展示；口播不写进提示词，免得被念出来） */
   ffPic?: string;
+  /** 动作描述原文 + 落到哪里：body 进了 Movement / cam 只是运镜进了 Camera / none 没认出来 */
+  ffAct?: string;
+  ffActHit?: boolean;
+  ffActKind?: 'body' | 'cam' | 'none';
   ffLine?: string;
   /** 视频风格（场景×动作 / 舞台画布）：本镜锁定的风格 id 与中文名 */
   videoStyleId?: string;
@@ -2480,7 +2484,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·空镜' : sbShot.mode === 'pose' ? '·姿态' : '·首尾帧'}` : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·空镜' : sbShot.mode === 'pose' ? '·姿态' : '·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
         prompt: duetOn ? applyDuet(styled) : styled,
         motion: mUsed.text,
@@ -2494,7 +2498,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? {
             ffScene: sbShot.scene, ffFirst: sbShot.first, ffLast: sbShot.last,
             ffXoff: sbShot.xoff, ffScale: sbShot.scale,
-            ...(sbShot.mode ? { ffMode: sbShot.mode, ffPic: sbShot.pic, ffLine: sbShot.line } : {}),
+            ...(sbShot.mode ? { ffMode: sbShot.mode, ffPic: sbShot.pic, ffAct: sbShot.perf, ffActHit: sbShot.perfHit, ffActKind: sbShot.perfKind, ffLine: sbShot.line } : {}),
           }
           : {}),
         ...(voice && vo ? { voKind: vo.kind } : {}),
@@ -4484,6 +4488,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   {(sceneAct || stage) && !!s.videoStyleName && (
                     <div className="bot-shot-meta">
                       <span title={s.videoStyleId}>🎞 {s.videoStyleName}</span>
+                    </div>
+                  )}
+                  {!!s.ffAct && (
+                    <div className="bot-shot-meta" title="来自分镜表「动作描述」列：✍ 已落成英文写进提示词的 Movement 段；🎥 只是运镜词，进了 Camera 段；✍? 词表没认出这个动作，原文保留但没进提示词">
+                      <span className="muted tiny-text">表动作</span>
+                      <span>{s.ffActKind === 'cam' ? '🎥' : s.ffActKind === 'none' ? '✍?' : '✍'} {s.ffAct}</span>
+                      {s.ffActKind === 'cam' && <span className="muted tiny-text">（运镜，写进 Camera）</span>}
+                      {s.ffActKind === 'none' && <span className="tiny-text" style={{ color: '#ff9a9a' }}>未识别 · 没进提示词</span>}
                     </div>
                   )}
                   {storyLike && (

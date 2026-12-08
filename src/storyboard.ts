@@ -69,6 +69,12 @@ export type StoryShot = {
   mode?: 'empty' | 'pose' | 'stand';
   /** 表里的画面描述原文（中文，界面展示） */
   pic?: string;
+  /** 表里的动作描述原文（中文，界面展示；落成英文后会顶掉通用动线） */
+  perf?: string;
+  /** 动作描述是否被词表认出来（认不出的只保留原文，不会进提示词） */
+  perfHit?: boolean;
+  /** 这一格最后落到哪：body 身体动作进 Movement / cam 只是运镜进 Camera / none 没认出来 */
+  perfKind?: 'body' | 'cam' | 'none';
   /** 表里的口播短句（中文，界面展示；不写进提示词，免得被当成台词念出来） */
   line?: string;
 };
@@ -558,23 +564,38 @@ function whoFromPic(pic: string): string {
   return 'calm face, lips closed, eyes steady, the body quiet';
 }
 
-/** 分镜表「动作」列：中文身体动作 → 英文表演/动线片段（接在 the figure 后面，第三人称单数） */
+/** 分镜表「动作」列：中文身体动作 → 英文表演/动线片段（接在 the figure 后面，第三人称单数）
+ *  词表覆盖 MV 里最常见的身体动作；认不出不等于丢弃 —— 由 movement 兜底句接住（见 planTableStory） */
 const ACT_LEX: Array<{ kw: RegExp; en: string }> = [
-  { kw: /伸懒腰|伸展|舒展/, en: 'lifts both arms overhead, the spine lengthening slowly' },
-  { kw: /抬臂|举起双臂|举手|抬手/, en: 'raises both arms, elbows soft' },
-  { kw: /翻身|侧身|转向一侧/, en: 'rolls from the back onto one side, the quilt following' },
-  { kw: /坐起|坐起来|起身坐/, en: 'pushes up to sitting, the back finding the headboard' },
-  { kw: /躺下|躺回|倒回|躺/, en: 'settles back down onto the pillow, the quilt drawn up' },
-  { kw: /睁眼|醒来|苏醒|睁开/, en: 'opens the eyes slowly, focus coming back' },
-  { kw: /闭眼|合眼/, en: 'closes the eyes, lashes settling' },
-  { kw: /望向|看向|凝视|望窗|望着/, en: 'turns the head so the eyes find the window' },
-  { kw: /微笑|笑了|笑/, en: 'lets a faint smile arrive at the mouth, the eyes softening' },
-  { kw: /披|盖被|拉被|掀被|掖被/, en: 'draws the quilt up to the shoulder' },
-  { kw: /下床|站起|起身走/, en: 'swings the legs over the edge and stands' },
-  { kw: /走|踱|移动/, en: 'takes a few slow steps, weight rolling heel to toe' },
-  { kw: /回头|转身/, en: 'turns the shoulders and head back over one shoulder' },
-  { kw: /呼吸|起伏|轻声/, en: 'the chest rising and falling, breath slow' },
-  { kw: /垂下|放手|松手/, en: 'lets the hands fall back to the sides' },
+  { kw: /伸懒腰|伸展|舒展|撑开/, en: 'lifts both arms overhead, the spine lengthening slowly' },
+  { kw: /抬臂|举起双臂|举手|抬手|抬手遮/, en: 'raises both arms, elbows soft' },
+  { kw: /翻身|侧身|转向一侧|翻过身/, en: 'rolls from the back onto one side, the quilt following' },
+  { kw: /坐起|坐起来|起身坐|靠坐/, en: 'pushes up to sitting, the back finding the headboard' },
+  { kw: /躺下|躺回|倒回|躺|卧/, en: 'settles back down onto the pillow, the quilt drawn up' },
+  { kw: /坐下|落座|坐着/, en: 'sits down, the hands coming to rest on the knees' },
+  { kw: /睁眼|醒来|苏醒|睁开|睁/, en: 'opens the eyes slowly, focus coming back' },
+  { kw: /闭眼|合眼|闭/, en: 'closes the eyes, lashes settling' },
+  { kw: /望向|看向|凝视|望窗|望着|眺望/, en: 'turns the head so the eyes find the window' },
+  { kw: /低头|垂头|垂眼|垂眸|垂下头/, en: 'drops the chin, the gaze following down' },
+  { kw: /抬头|仰头|仰起/, en: 'lifts the chin, the eyes going up' },
+  { kw: /微笑|笑了|笑|抿嘴|嘴角/, en: 'lets a faint smile arrive at the mouth, the eyes softening' },
+  { kw: /皱眉|蹙眉|眉/, en: 'draws the brows together, the mouth holding still' },
+  { kw: /披|盖被|拉被|掀被|掖被|裹/, en: 'draws the quilt up to the shoulder' },
+  { kw: /下床|站起|起身走|落地下/, en: 'swings the legs over the edge and stands' },
+  { kw: /走|踱|移动|步入|走进|穿过/, en: 'takes a few slow steps, weight rolling heel to toe' },
+  { kw: /回头|转身|扭头|转过头|侧过脸/, en: 'turns the shoulders and head back over one shoulder' },
+  { kw: /呼吸|起伏|轻声|吸气|呼气/, en: 'the chest rising and falling, breath slow' },
+  { kw: /垂下|放手|松手|落手/, en: 'lets the hands fall back to the sides' },
+  { kw: /停下|站定|驻足|静止|静立|站着/, en: 'comes to a stop, the weight settling, shoulders down' },
+  { kw: /倚|靠墙|靠着|扶/, en: 'leans the shoulder against the frame, one hand taking the weight' },
+  { kw: /推门|开门|进门|进门/, en: 'pushes the door open and steps through' },
+  { kw: /关门|带上门/, en: 'pulls the door shut behind' },
+  { kw: /抱起|拿起|提起|端起|捧/, en: 'lifts it with both hands, elbows close to the body' },
+  { kw: /放下|搁下|摆回/, en: 'sets it down, the hands leaving it slowly' },
+  { kw: /抚摸|拂|擦|拭/, en: 'runs one hand lightly across the surface' },
+  { kw: /眨眼|眯眼|眯/, en: 'blinks once, the eyes narrowing a little' },
+  { kw: /后退|退后|退开/, en: 'steps back, the weight shifting onto the rear foot' },
+  { kw: /前进|向前|走近|靠近/, en: 'steps forward, the body leading with the chest' },
 ];
 
 function actToEnglish(t: string): string {
@@ -584,6 +605,11 @@ function actToEnglish(t: string): string {
   const hits = ACT_LEX.filter((x) => x.kw.test(s));
   // 一格里写了两个动作（「抬眼望窗，手臂舒展」）就按先后接起来，别拼成一句语法打架的并列
   return hits.length ? hits.slice(0, 2).map((x) => x.en).join(', then ') : '';
+}
+
+/** 动作列的原文里有没有认得出的身体动作（界面据此判断「拆出来了没有」） */
+export function actRecognized(t: string): boolean {
+  return actToEnglish(t) !== '';
 }
 
 /** 动作列里的运镜词：认得出就按字面给定机位动作，认不出就用动线配对的那一个 */
@@ -667,8 +693,12 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
     const scaleTo = clamp(base + (mv.kind === 'approach' ? 0.07 : mv.kind === 'retreat' ? -0.08 : mode === 'stand' ? 0.03 : 0), 0.4, 0.68);
 
     const bodyActEn = actToEnglish(bodyAct);
-    // 动作列写了具体身体动作就用它顶掉通用的「重心从左腿换到右腿」；没写才用动线配对的那句
-    const moveEn = bodyActEn || mv.en(STATIONS[from].en, STATIONS[to].en);
+    // 动作列写了具体身体动作就用它顶掉通用句；没写才分档兜底：
+    // 站姿镜用走位（重心换腿这类），姿态镜/空镜坐着躺着还写「重心换腿」很荒谬，改成「保持住这个姿势」
+    const moveEn = bodyActEn
+      || (mode === 'stand'
+        ? mv.en(STATIONS[from].en, STATIONS[to].en)
+        : 'holds the position it started in, only breath and a few degrees of weight shifting inside it');
     const picEn = picToEnglish(pic);
     const who = whoFromPic(pic);
 
@@ -687,7 +717,9 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
         `the same person as the reference, ${shotEn}, at ${STATIONS[to].en}, same place, same light, same outfit. ${light}. ${space}. `
         + (bodyActEn
           ? `The body has finished the action: ${bodyActEn}. ${picEn}`
-          : `The body shows the end of the movement: ${mv.en(STATIONS[from].en, STATIONS[to].en).split(',').slice(1, 3).join(',').trim()}. ${picEn}`),
+          : mode === 'stand'
+            ? `The body shows the end of the movement: ${mv.en(STATIONS[from].en, STATIONS[to].en).split(',').slice(1, 3).join(',').trim()}. ${picEn}`
+            : `The body stays where it is, nothing displaced, only the breath moving. ${picEn}`),
       ));
 
     const beat = mode === 'empty'
@@ -727,12 +759,15 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
       cn,
       mode,
       pic,
+      perf: bodyAct,
+      perfHit: !!(bodyActEn || camAct),
+      perfKind: bodyActEn ? 'body' : camAct ? 'cam' : 'none',
       line: row.line,
     });
   }
 
   const story = rows
-    .map((r) => `${r.n}. ${r.sec ? `${r.sec}s｜` : ''}${r.pic}${r.line ? `｜口播：${r.line}` : ''}`)
+    .map((r) => `${r.n}. ${r.sec ? `${r.sec}s｜` : ''}${r.pic}${r.act ? `｜动作：${r.act}` : ''}${r.line ? `｜口播：${r.line}` : ''}`)
     .join('\n');
   return {
     story,
