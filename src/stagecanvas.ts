@@ -407,6 +407,11 @@ export function applyDuet(prompt: string): string {
     [/the setting rising away behind her through several receding planes/g, 'the setting rising away behind them through several receding planes'],
     [/Her clothing, its colour, its pattern and her jewellery stay exactly as in Reference image 1/g,
       'Their clothing, its colour and pattern, and their jewellery stay exactly as in Reference image 1'],
+    // 语词造景模板里的单数站位/乐队句
+    [/Place her on that stage as the nearest subject/g, 'Place both of them on that stage as the nearest subjects'],
+    [/Behind her, further back and slightly darker, the live band/g, 'Behind both of them, further back and slightly darker, the live band'],
+    [/a soft contact shadow under her feet/g, 'a soft contact shadow under each of them'],
+    [/with a cool back rim along her shoulders and hair/g, 'with a cool back rim along each of their shoulders and hair'],
   ];
   for (const [re, to] of plural) t = t.replace(re, to);
   // 6b) 背景合成：开场句换成双人后，模板接着的小写 "and keep the venue..." 要抬成新句子
@@ -443,3 +448,95 @@ export function stageBeatEnDuet(
   const p = prop ? `Live detail: ${prop.en}.` : '';
   return `Both singers open their mouths on the same syllable. ${l} ${r} ${p}`.trim();
 }
+
+/* ───────────────────────── 像素锁景 / 语词造景 ───────────────────────── */
+
+/** 舞台画布「语词造景」时的默认舞台句：不出背景图、不合成，只把舞台写进提示词。 */
+export const STAGE_PLAIN_SCENE =
+  'a wide live concert stage at night, a long LED wall behind the singer showing abstract bars of light, '
+  + 'a steel truss rig overhead carrying a row of moving beam lights, stage haze drifting through the beams, '
+  + 'a dark arena audience ring holding light sticks, a glossy black stage floor with a clean reflection';
+
+/** 语词造景模式下「场景句」取哪一句：ref 没有文字可写，落到默认舞台句 */
+export const stageSceneTextOf = (mode: string, fallback: string): string =>
+  (mode === 'ref' ? STAGE_PLAIN_SCENE : (fallback || STAGE_PLAIN_SCENE));
+
+/* ───────────────────────── 合唱（与对唱区分） ───────────────────────── */
+
+/** 合唱收尾句：并肩同向、同时开口，而不是对唱那样一左一右交替。 */
+export const CHORUS_FRAME_LINE =
+  'The two singers stand shoulder to shoulder in this frame for the whole shot, both facing front, '
+  + 'their shoulders level with each other, both mouths opening at the same time on the same syllable, '
+  + 'singing the line together in unison with the same phrasing and the same timing. '
+  + 'Never merge them into one body, never clone, mirror or duplicate either of them, '
+  + 'never let one turn to face the other, and never add a third person.';
+
+/** 把双人（对唱）提示词再改一版成合唱：句尾的并排约束换成同向同步版。幂等。 */
+export function applyChorus(prompt: string): string {
+  // 先把可能已存在的两种句尾都剥掉：applyDuet 遇到「已收过尾」会直接返回，
+  // 若只剩合唱句尾它会认不出来、再追加一遍对唱句尾，第二次调用就不幂等了。
+  const src = prompt.split(CHORUS_FRAME_LINE).join(' ').split(DUET_FRAME_LINE).join(' ');
+  let t = applyDuet(src);
+  t = t.split(DUET_FRAME_LINE).join(CHORUS_FRAME_LINE);
+  t = t.split(CHORUS_FRAME_LINE).join(CHORUS_FRAME_LINE);
+  t = t.replace(/Both singers open their mouths on the same syllable\.\s*/gi, '');
+  t = t.replace(/\s{2,}/g, ' ').trim();
+  if (t.includes('The two singers stand shoulder to shoulder')) return t;
+  return (t + ' ' + CHORUS_FRAME_LINE).trim();
+}
+
+/** 合唱本镜段落：两人同一套动作、同一拍（对唱是左右各一条） */
+export function stageBeatEnChorus(
+  act: ActionTemplate | undefined | null,
+  prop: StageProp | null,
+): string {
+  // ActionTemplate.en 是第三人称单数动词流（"closes her eyes…"），所以主语只能挂单数「the singer on the left」；
+  // 「两人都做同一套」用后半句「the other does exactly the same thing on the same beat」表达，语法才成立。
+  const a = act
+    ? `The singer on the left ${act.en}; the singer on the right does exactly the same thing on the same beat.`
+    : 'Both singers keep their eyes on the lens and sing the same line together, shoulders loose, bodies moving in the same rhythm.';
+  const p = prop ? (`Live detail: ${prop.en}.`) : '';
+  return ('Both mouths open on exactly the same syllable at exactly the same moment. ' + a + ' ' + p).trim();
+}
+
+
+/** 舞台画布·语词造景模板：场地只从 {scene} 来（没有图2），人是近景主体，乐队在身后同一舞台。
+ *  和 DEFAULT_STAGE_PROMPT 的差别：把「图2 定义场地」换成「文字定义场地」，其余锁脸/乐队/单镜约束保留；
+ *  开场句刻意沿用 「Reference image 1 is the only singer in this shot: …」，
+ *  这样 applyDuet 的双人改写规则能直接命中（否则双人版会留下单数尾巴）。 */
+export const DEFAULT_STAGE_PROMPT_SCENE =
+  'Reference image 1 is the only singer in this shot: keep the same face shape, brows, eyes, nose and lips, '
+  + 'the face fully visible and turned toward the camera the whole time, never turning its back. '
+  + 'Keep her hairstyle, her outfit and her overall silhouette exactly as in Reference image 1 — '
+  + 'only the venue, the light and the camera are new, never redesign her clothes or hair. '
+  + 'Reference image 1 was shot against a plain backdrop, so do not copy its background, room or setting. '
+  + 'The venue is built from this description and nothing else: {scene} '
+  + 'Place her on that stage as the nearest subject, her body filling the lower two thirds of the frame, '
+  + 'standing on the stage floor with correct perspective and a soft contact shadow under her feet. '
+  + 'Behind her, further back and slightly darker, the live band is clearly playing on the same stage: '
+  + 'the drummer striking the kit with both arms, the guitarist strumming, bass and keys moving with the tempo, '
+  + 'their bodies working while their faces stay angled away from the lens so only the singer reads sharp. '
+  + 'The truss rig, the LED wall and the cabinets recede behind her in three clear planes, '
+  + 'beams and haze cutting through them, so the stage reads deep instead of a flat painted backdrop. '
+  + '{hands} '
+  + 'Lighting: one dominant stage key from the front side with a cool back rim along her shoulders and hair, '
+  + 'hard shadow edges, deep clean blacks, glints on the glossy floor. '
+  + '{story} '
+  + '{motion} '
+  + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
+  + 'Photoreal concert film, cinematic grading, no overlay graphics and no extra elements.';
+
+/** 场景×动作画布·像素锁景模板：图1 已经是「人物站在场景空景里」的合成图，
+ *  场地不再靠文字，而是要求模型守住这张合成图里的地面、墙体、景深与光。 */
+export const DEFAULT_SCENEACT_PROMPT_COMP =
+  'Reference image 1 is the only person in this shot, already standing inside the location it shows: '
+  + 'keep the same face, hair, outfit and silhouette, '
+  + 'and keep the location exactly as it is, its ground, its walls, its depth and its light all unchanged. '
+  + 'Do not relocate or redesign the location, never turn it into a plain studio backdrop. '
+  + 'Add nothing to the frame that is not already there: no new props, no new people. '
+  + 'Hands keep exactly the pose they already have in Reference image 1, no new gestures. '
+  + '{story} '
+  + '{motion} '
+  + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
+  + 'Photoreal, cinematic grading, same lighting direction and palette as Reference image 1, '
+  + 'no zoom, no overlay graphics.';
