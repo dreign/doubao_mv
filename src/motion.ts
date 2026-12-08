@@ -78,6 +78,20 @@ export const MOTION_ANGLE: Piece[] = [
   // 演唱会：两个只在大景别出现的机位，前景带人群或乐队轮廓，人和舞台同框
   { name: '观众席仰角', text: '机位在观众席略低处，略仰向舞台', tags: ['concert'], sizeBand: [4, 7] },
   { name: '台口侧前', text: '机位在舞台台口侧前方，略低于舞台，人物侧四分之三面朝镜头，前景带一点乐队轮廓', tags: ['concert'], sizeBand: [4, 7] },
+  // 歌手机位：舞台演唱最常用的七个位置，全部在人物正面或侧前方（绝不从背后拍——脸一背对镜头口型就废）。
+  // 只写「机位在哪、朝哪」，不带任何运动，运动交给 MOTION_MOVE；由舞台画布的机位池逐镜随机。
+  { name: '台前正面', text: '机位在台前正中、与舞台同高，正面平视她，画面左右对称', tags: ['stage'], sizeBand: [0, 6] },
+  { name: '正面近位', text: '机位正对她且比常规更近，与视线同高，肩线以上几乎占满画面', tags: ['stage'], sizeBand: [0, 3] },
+  { name: '台唇低角', text: '机位压到舞台台唇下方，略微仰拍，她在画面里显得高而稳，身后的光柱向上散开', tags: ['stage'], sizeBand: [1, 5] },
+  { name: '侧前三四侧', text: '机位在舞台侧前方约三四侧的位置，看到她的侧脸、下颌线与一侧肩线', tags: ['stage'], sizeBand: [0, 6] },
+  { name: '侧翼斜切', text: '机位在舞台侧翼，镜头斜切向舞台中心，前景带一点桁架与纱幕边缘', tags: ['stage'], sizeBand: [2, 7] },
+  { name: '摇臂高位', text: '机位在摇臂高处，略俯看舞台，她在画面下半部，头顶留出灯光桁架与烟', tags: ['stage'], sizeBand: [3, 7] },
+  { name: '前排仰拍', text: '机位在前排观众的高度，略仰向台上，前景是虚化的观众头顶与荧光棒', tags: ['stage'], sizeBand: [3, 7] },
+];
+
+/** 舞台画布的「歌手机位」名单（界面机位池与逐镜随机都读这一份） */
+export const STAGE_CAMERAS: string[] = [
+  '台前正面', '正面近位', '台唇低角', '侧前三四侧', '侧翼斜切', '摇臂高位', '前排仰拍', '三四侧', '过肩',
 ];
 
 /** 运动：镜头本身的动作，lv 决定需要多大幅度（0 稳 / 1 中 / 2 大）。不用上下垂直运动 */
@@ -120,7 +134,12 @@ export const MOTION_MOVE: Piece[] = [
   { name: '荷兰倾斜', text: '荷兰式倾斜机位，前半段画面整体明显倾斜、地平线斜穿画框，人物仍站在画面中央正面对镜头，最后一个拍点缓缓回正到水平', lv: 1, tags: ['concert'], rare: true },
 ];
 
-export type Motion = { label: string; text: string; size: string; angle: string; move: string };
+export type Motion = {
+  label: string; text: string; size: string; angle: string; move: string;
+  /** 机位 / 运动的短名（界面上显示与逐镜重抽时定位用） */
+  angleName?: string;
+  moveName?: string;
+};
 
 /** 可复现的伪随机（LCG）：同一个基准种子拆出来的分镜，运镜每次都一样 */
 export function motionRand(seed: number) {
@@ -166,7 +185,7 @@ export const motionAllowed = (p: Piece, style: MotionStyle, energy: number) => {
 /** 按风格 + 幅度给 n 个镜头分配运镜；同一批内景别/机位/运动三项都尽量不重复 */
 export function buildMotions(
   n: number,
-  opt: { style: MotionStyle; energy: 0 | 1 | 2; seed: number; sizes?: string[] },
+  opt: { style: MotionStyle; energy: 0 | 1 | 2; seed: number; sizes?: string[]; angles?: string[] },
 ): Motion[] {
   // 三个维度用不同派生种子，否则同一次洗牌会让景别/机位/运动同步轮转，长片节奏会变呆板；
   // 再把风格掺进盐值，避免切换风格后每个节点的第一镜都抽到同一个机位
@@ -189,8 +208,8 @@ export function buildMotions(
   };
   // 机位与运动要跟着景别走：逐镜在「适配当前景别」的子集里抽，并避开上一镜用过的，
   // 这样「面部特写 + 背后侧机位」这种明显不搭的组合不会出现
-  const pickFor = (all: Piece[], sizeIdx: number, rand: () => number, avoid: string[], allowRare = false) => {
-    const base = pool(all);
+  const pickFor = (all: Piece[], sizeIdx: number, rand: () => number, avoid: string[], allowRare = false, raw = false) => {
+    const base = raw ? all : pool(all);
     const fitAll = base.filter((p) => !p.sizeBand || (sizeIdx >= p.sizeBand[0] && sizeIdx <= p.sizeBand[1]));
     // 低频项（荷兰倾斜）：只有约 1/8 的镜头才放开，其余镜头看不见它
     const fit = fitAll.filter((p) => allowRare || !p.rare);
@@ -208,11 +227,15 @@ export function buildMotions(
   const usedMoves: string[] = [];
   const angles: Piece[] = [];
   const moves: Piece[] = [];
+  // 机位名单：舞台画布传进来的「勾选的歌手机位」直接当池子用（不再走风格过滤，名单本身就是筛选结果）
+  const angleBag = opt.angles && opt.angles.length
+    ? (opt.angles.map((nm) => MOTION_ANGLE.find((p) => p.name === nm)).filter(Boolean) as Piece[])
+    : [];
   for (let i = 0; i < n; i++) {
     const sizeIdx = Math.max(0, MOTION_SIZE.indexOf(sizes[i]));
-    const a = pickFor(MOTION_ANGLE, sizeIdx, randA, [...usedAngles, '']);
+    const a = pickFor(angleBag.length ? angleBag : MOTION_ANGLE, sizeIdx, randA, usedAngles, false, angleBag.length > 0);
     const allowRare = randM() < 0.13;
-    const picked = pickFor(MOTION_MOVE, sizeIdx, randM, [...usedMoves, ''], allowRare);
+    const picked = pickFor(MOTION_MOVE, sizeIdx, randM, usedMoves, allowRare);
     // 全景/大全景里脸只剩几十像素，静止晾满 8 秒必然糊：这类景别一律配镜内缓推，
     // 让人物在镜内由小变大，收尾落回半身，脸才有可读的口型
     const push = MOTION_MOVE.find((p) => p.name === '缓推') || picked;
@@ -237,6 +260,8 @@ export function buildMotions(
       size: s.text,
       angle: a.text,
       move: m.text,
+      angleName: a.name,
+      moveName: m.name,
     };
   });
 }

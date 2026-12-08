@@ -8,6 +8,7 @@ import { SCENE_PRESETS, matchScenePreset, pickRandomScene } from '../scenes';
 import {
   buildMotions, fillTemplate, DEFAULT_BOT_PROMPT, upgradeSingClause,
   MOTION_STYLES, MOTION_ENERGY, MOTION_COMBOS, STYLE_SIZES,
+  MOTION_ANGLE, STAGE_CAMERAS,
   type Motion, type MotionStyle,
 } from '../motion';
 import {
@@ -1872,6 +1873,8 @@ type BotShot = {
   /** 本镜的运镜原文，换运镜时用它定位并在提示词里替换 */
   motion?: string;
   motionLabel?: string;
+  /** 本镜的机位短名（歌手机位池随机所得，界面上显示，重抽运镜时一起换） */
+  camName?: string;
   seed: number;
   status: BotShotStatus;
   progress?: number;
@@ -2099,6 +2102,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [stageScreen, setStageScreen] = useState(nodeData?.stageScreen !== false);
   /** 表情控制：与「歌手身段」同时选中、同镜叠用（各自用时间种子随机，两个池互不重复）。默认开。 */
   const [stageFaces, setStageFaces] = useState(nodeData?.stageFaces !== false);
+  /** 歌手机位池：切镜时在勾选的机位里逐镜随机（最近三镜不撞）。默认全选；旧节点没有这个字段时也按全选读。 */
+  const [stageCamSel, setStageCamSel] = useState<string[]>(() => {
+    const v = nodeData?.stageCamSel;
+    return Array.isArray(v) && v.length ? v.filter((x) => STAGE_CAMERAS.includes(x)) : [...STAGE_CAMERAS];
+  });
   /** 景模式（应用到舞台画布 / 场景×动作画布）：
    *  - prompt（语词造景，默认）：不出空背景、不合成，场景只写进提示词，模型每镜自己搭；
    *  - plate（像素锁景）：先把场景落成一张 1080P 空背景图，再把人物合成进去，场地由像素锁定。 */
@@ -2450,7 +2458,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const chorusOn = (stage && stageChorus) || (sceneAct && sceneChorus);
     const vocalWrap = (p: string) => (!duetOn ? p : chorusOn ? applyChorus(p) : applyDuet(p));
     const duetSizes = duetOn ? STAGE_DUET_SIZES : undefined;
-    const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: planSeed, sizes: duetSizes });
+    const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: planSeed, sizes: duetSizes, angles: stage ? stageCamSel : undefined });
     // 「🏛 舞台」运镜风格下不再让场景 sizeHint 抬景别：脸优先，否则沙丘/雪山/火山口这类场景
     // 会把池子里的近景全抬成全景（180 个场景里 123 个 hint ≥ 全景），排出来满屏远景。
     const stageSizeOpt = sceneAct && motionStyle === 'stage' ? { ignoreHint: true } : undefined;
@@ -2553,6 +2561,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         prompt: vocalWrap(stageSetOf(styled)),
         motion: mUsed.text,
         motionLabel: mUsed.label,
+        camName: mUsed.angleName,
         seed: planSeed + i,
         status: 'idle',
         person,
@@ -2647,6 +2656,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         : `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
       motion: m.text,
       motionLabel: m.label,
+      camName: m.angleName,
       // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
       prompt: duetFix((!swapped && shot.motion && shot.prompt.includes(shot.motion))
         ? applyStyle(shot.prompt.replace(shot.motion, m.text), shot.videoStyleId || '')
@@ -2665,6 +2675,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const ms = buildMotions(shots.length, {
       style: motionStyle, energy: motionEnergy, seed: freshSeed(),
       sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
+      angles: stage ? stageCamSel : undefined,
     });
     const next = shots.map((s, i) => ({
       ...s,
@@ -2672,6 +2683,31 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         ? sceneMotion(ms[i], s.sceneId, motionStyle === 'stage' ? { ignoreHint: true } : undefined)
         : ms[i]),
     }));
+    setShots(next);
+    persist({ shots: next });
+  };
+
+  /** 只换机位：景别与运动一个不动，只在勾选的机位池里重新分配（最近三镜不撞）。
+   *  用来「这套景别排得挺好，就是机位单调」，以及改完机位池后立即生效。 */
+  const rerollCameras = () => {
+    if (!shots.length || !stage) return;
+    const pool = MOTION_ANGLE.filter((p) => stageCamSel.includes(p.name));
+    if (!pool.length) return;
+    let st = freshSeed();
+    const rand = (n: number) => { st = (st * 1664525 + 1013904223) >>> 0; return st % n; };
+    const used: string[] = [];
+    const next = shots.map((s) => {
+      const cand = pool.filter((p) => !used.slice(-3).includes(p.name));
+      const arr = cand.length ? cand : pool;
+      const pick = arr[rand(arr.length)];
+      used.push(pick.name);
+      const old = s.camName ? MOTION_ANGLE.find((p) => p.name === s.camName) : undefined;
+      // 提示词里机位是独立一段（景别，机位，运动），能定位到就原位替换，定位不到只更新标注
+      const text = old && old.text && (s.motion || '').includes(old.text)
+        ? (s.motion || '').replace(old.text, pick.text)
+        : (s.motion || '');
+      return { ...s, camName: pick.name, motion: text };
+    });
     setShots(next);
     persist({ shots: next });
   };
@@ -2689,12 +2725,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     let m = buildMotions(1, {
       style: motionStyle, energy: motionEnergy, seed: (freshSeed() ^ (idx * 7919)) >>> 0,
       sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
+      angles: stage ? stageCamSel : undefined,
     })[0];
     // 骰子偶尔会抽回原来那条，重试几次，避免「点了没反应」的错觉
     for (let k = 0; k < 4 && m.text === shot.motion; k++) {
       m = buildMotions(1, {
         style: motionStyle, energy: motionEnergy, seed: (freshSeed() + (k + 1) * 104729) >>> 0,
         sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
+        angles: stage ? stageCamSel : undefined,
       })[0];
     }
     // 场景×动作版：按场景的景别下限（地标要够远）把镜头拉开，动作幅度也吃得下；
@@ -2921,7 +2959,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       : [];
     const duetSizes = stageDuet ? STAGE_DUET_SIZES : undefined;
     const next = shots.map((s, i) => {
-      const m = duetSizes ? buildMotions(1, { style: motionStyle, energy: motionEnergy, seed: (seed + i * 7919) >>> 0, sizes: duetSizes })[0] : null;
+      const m = duetSizes ? buildMotions(1, { style: motionStyle, energy: motionEnergy, seed: (seed + i * 7919) >>> 0, sizes: duetSizes, angles: stage ? stageCamSel : undefined })[0] : null;
       const base = { ...s, ...(m ? applyMotion(s, m) : {}) };
       // 合唱：右动作＝左动作（两人做同一套身段），标签也按「两人·X」显示
       return stageDuet
@@ -4333,6 +4371,33 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 {stageVocal !== 'solo' ? ' 近景会裁掉一个人，所以景别池自动切到中全景为主。' : ''}
               </div>
               {styleSection}
+              <div className="lib-head mt8">📷 歌手机位（拆镜时在勾选的里逐镜随机，最近三镜不撞；改勾选＝只换机位，景别与运动不动）</div>
+              <div className="lib-chips">
+                {STAGE_CAMERAS.map((nm) => {
+                  const on = stageCamSel.includes(nm);
+                  const piece = MOTION_ANGLE.find((p) => p.name === nm);
+                  return (
+                    <button key={nm} className={`bot-chip${on ? ' on' : ''}`}
+                      disabled={busy || (on && stageCamSel.length === 1)}
+                      title={`${piece?.text || nm}${on ? '（已勾选，切镜时会抽到）' : '（未勾选，切镜时不会抽到）'}`}
+                      onClick={() => {
+                        const next = on ? stageCamSel.filter((x) => x !== nm) : [...stageCamSel, nm];
+                        setStageCamSel(next);
+                        persist({ stageCamSel: next });
+                        if (shots.length) rerollCameras();
+                      }}>
+                      {on ? '✓' : '＋'} {nm}
+                    </button>
+                  );
+                })}
+                <button className="bot-chip" disabled={busy || stageCamSel.length === STAGE_CAMERAS.length}
+                  title="把九个歌手机位全部勾上" onClick={() => {
+                    const next = [...STAGE_CAMERAS];
+                    setStageCamSel(next);
+                    persist({ stageCamSel: next });
+                    if (shots.length) rerollCameras();
+                  }}>全选</button>
+              </div>
               <div className="lib-head mt8">🎲 动作 / 道具 / 表情（各自勾选，勾上即每镜都随机抽一条）</div>
               <label className="bot-check" title="勾上＝每一镜都随机排一个舞台动作；不勾＝全程只有演唱律动，不排动作">
                 <input type="checkbox" checked={stageActsOn}
@@ -4820,6 +4885,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   <div className="bot-shot-motion">
                     <span className="muted tiny-text">运镜</span>
                     <span className="bot-motion-name">{s.motionLabel || s.motion || '—'}</span>
+                    {stage && !!s.camName && (
+                      <span className="muted tiny-text" title="本镜机位（切镜时在「机位池」里随机，最近三镜不撞）">📷 {s.camName}</span>
+                    )}
                     <button className="bot-mini" title="换这一镜的景别与机位（区间和种子不变）"
                       disabled={busy} onClick={() => rerollShot(i)}>🎲</button>
                   </div>
