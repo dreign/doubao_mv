@@ -558,6 +558,45 @@ function whoFromPic(pic: string): string {
   return 'calm face, lips closed, eyes steady, the body quiet';
 }
 
+/** 分镜表「动作」列：中文身体动作 → 英文表演/动线片段（接在 the figure 后面，第三人称单数） */
+const ACT_LEX: Array<{ kw: RegExp; en: string }> = [
+  { kw: /伸懒腰|伸展|舒展/, en: 'lifts both arms overhead, the spine lengthening slowly' },
+  { kw: /抬臂|举起双臂|举手|抬手/, en: 'raises both arms, elbows soft' },
+  { kw: /翻身|侧身|转向一侧/, en: 'rolls from the back onto one side, the quilt following' },
+  { kw: /坐起|坐起来|起身坐/, en: 'pushes up to sitting, the back finding the headboard' },
+  { kw: /躺下|躺回|倒回|躺/, en: 'settles back down onto the pillow, the quilt drawn up' },
+  { kw: /睁眼|醒来|苏醒|睁开/, en: 'opens the eyes slowly, focus coming back' },
+  { kw: /闭眼|合眼/, en: 'closes the eyes, lashes settling' },
+  { kw: /望向|看向|凝视|望窗|望着/, en: 'turns the head so the eyes find the window' },
+  { kw: /微笑|笑了|笑/, en: 'lets a faint smile arrive at the mouth, the eyes softening' },
+  { kw: /披|盖被|拉被|掀被|掖被/, en: 'draws the quilt up to the shoulder' },
+  { kw: /下床|站起|起身走/, en: 'swings the legs over the edge and stands' },
+  { kw: /走|踱|移动/, en: 'takes a few slow steps, weight rolling heel to toe' },
+  { kw: /回头|转身/, en: 'turns the shoulders and head back over one shoulder' },
+  { kw: /呼吸|起伏|轻声/, en: 'the chest rising and falling, breath slow' },
+  { kw: /垂下|放手|松手/, en: 'lets the hands fall back to the sides' },
+];
+
+function actToEnglish(t: string): string {
+  // 「镜头缓推」这类运镜词属于 camera，不是身体动作，先剔掉再匹配
+  const s = (t || '').replace(/镜头[^，,；;。]*/g, '').trim();
+  if (!s) return '';
+  const hits = ACT_LEX.filter((x) => x.kw.test(s));
+  // 一格里写了两个动作（「抬眼望窗，手臂舒展」）就按先后接起来，别拼成一句语法打架的并列
+  return hits.length ? hits.slice(0, 2).map((x) => x.en).join(', then ') : '';
+}
+
+/** 动作列里的运镜词：认得出就按字面给定机位动作，认不出就用动线配对的那一个 */
+function actCam(t: string): string {
+  const s = t || '';
+  if (/缓推|慢慢推|推近|推进/.test(s)) return CAMERAS[1].en;
+  if (/缓拉|拉远|后退/.test(s)) return CAMERAS[2].en;
+  if (/环绕|绕/.test(s)) return CAMERAS[3].en;
+  if (/摇|横移|移镜/.test(s)) return CAMERAS[0].en;
+  if (/固定|锁死|不动/.test(s)) return CAMERAS[4].en;
+  return '';
+}
+
 export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
   const count = Math.max(1, rows.length);
   const rand = motionRand((seed >>> 0) + 0x7f3a);
@@ -585,9 +624,13 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
     const space = spaces[ri];
 
     // 三档：先判有没有人，再判是不是躺/坐/抬臂这类站姿定妆照做不出来的姿态
-    const hasPersonWord = /女孩|男孩|少女|少年|女生|男生|女人|男人|女子|男子|她|他|人站|站着|走来/.test(pic);
-    const empty = !hasPersonWord && /空着|空无一人|没有人|空无|无人|只留下|安静空/.test(pic);
-    const pose = !empty && /躺|卧|睡|被窝|坐|蹲|跪|趴|抬臂|举起|伸懒腰|舒展/.test(pic);
+    // （动作列也参与判定：「翻身」「抬起双臂」本身就是姿态，不该拿站姿去合成）
+    const bodyAct = String(row.act || '').trim();
+    const bodyText = `${pic}，${bodyAct}`;
+    const hasPersonWord = /女孩|男孩|少女|少年|女生|男生|女人|男人|女子|男子|她|他|人站|站着|走来/.test(bodyText)
+      || (/躺|卧|睡|被窝|坐|蹲|跪|趴|抬臂|举起|伸懒腰|舒展|睁眼|闭眼/.test(bodyAct) && bodyAct !== '');
+    const empty = !hasPersonWord && /空着|空无一人|没有人|空无|无人|只留下|安静空/.test(bodyText);
+    const pose = !empty && /躺|卧|睡|被窝|坐|蹲|跪|趴|抬臂|举起|伸懒腰|舒展|翻身|睁眼|闭眼/.test(bodyText);
     const mode: 'empty' | 'pose' | 'stand' = empty ? 'empty' : pose ? 'pose' : 'stand';
 
     // 动线：站姿镜按描述里的走向给位移；姿态镜和空镜都钉住不动（动一下就散了）
@@ -607,12 +650,15 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
     }
     if (mode === 'stand') station = to;
 
-    // 运镜：跟动线配对；姿态镜/空镜只用缓推、缓拉、漂移这类不搅局的小动作
-    const cam = mv.kind === 'cross' ? CAMERAS[0]
-      : mv.kind === 'approach' ? CAMERAS[1]
-        : mv.kind === 'retreat' ? CAMERAS[2]
-          : mv.kind === 'turn' ? CAMERAS[3]
-            : (mode === 'stand' ? CAMERAS[1] : (rand() < 0.5 ? CAMERAS[4] : CAMERAS[1]));
+    // 运镜：动作列里写了「缓推/摇/环绕」就按字面来，否则跟动线配对；姿态镜/空镜只用缓推、缓拉、漂移这类不搅局的小动作
+    const camAct = actCam(bodyAct);
+    const cam = camAct
+      ? (CAMERAS.find((c) => c.en === camAct) || CAMERAS[1])
+      : mv.kind === 'cross' ? CAMERAS[0]
+        : mv.kind === 'approach' ? CAMERAS[1]
+          : mv.kind === 'retreat' ? CAMERAS[2]
+            : mv.kind === 'turn' ? CAMERAS[3]
+              : (mode === 'stand' ? CAMERAS[1] : (rand() < 0.5 ? CAMERAS[4] : CAMERAS[1]));
 
     const shotKind = mode === 'stand' ? 'medium' : 'medium';
     const shotEn = SHOT_EN[shotKind];
@@ -620,7 +666,9 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
     const scaleFrom = clamp(base + (mv.kind === 'retreat' ? 0.06 : 0), 0.4, 0.68);
     const scaleTo = clamp(base + (mv.kind === 'approach' ? 0.07 : mv.kind === 'retreat' ? -0.08 : mode === 'stand' ? 0.03 : 0), 0.4, 0.68);
 
-    const moveEn = mv.en(STATIONS[from].en, STATIONS[to].en);
+    const bodyActEn = actToEnglish(bodyAct);
+    // 动作列写了具体身体动作就用它顶掉通用的「重心从左腿换到右腿」；没写才用动线配对的那句
+    const moveEn = bodyActEn || mv.en(STATIONS[from].en, STATIONS[to].en);
     const picEn = picToEnglish(pic);
     const who = whoFromPic(pic);
 
@@ -637,7 +685,9 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
       ? sceneEn
       : capAll(pad(
         `the same person as the reference, ${shotEn}, at ${STATIONS[to].en}, same place, same light, same outfit. ${light}. ${space}. `
-        + `The body shows the end of the movement: ${mv.en(STATIONS[from].en, STATIONS[to].en).split(',').slice(1, 3).join(',').trim()}. ${picEn}`,
+        + (bodyActEn
+          ? `The body has finished the action: ${bodyActEn}. ${picEn}`
+          : `The body shows the end of the movement: ${mv.en(STATIONS[from].en, STATIONS[to].en).split(',').slice(1, 3).join(',').trim()}. ${picEn}`),
       ));
 
     const beat = mode === 'empty'
@@ -656,7 +706,7 @@ export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
 
     const cn = `${SHOT_CN[shotKind]}｜${place.cn}｜${mode === 'empty' ? '空镜' : mode === 'pose' ? '姿态（模型自由生成）' : '站姿·首尾帧'}`
       + `${row.sec ? `｜${row.sec}s` : ''}`
-      + `${pic ? `｜${pic}` : ''}${row.line ? `｜口播：${row.line}` : ''}`;
+      + `${pic ? `｜${pic}` : ''}${bodyAct ? `｜动作：${bodyAct}` : ''}${row.line ? `｜口播：${row.line}` : ''}`;
 
     shots.push({
       n: i + 1,
