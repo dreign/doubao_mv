@@ -27,6 +27,7 @@ import { SCENES_LANDMARK } from './scenact/scenes.landmark';
 import { SCENES_URBAN } from './scenact/scenes.urban';
 import { ACTIONS_DANCE } from './scenact/actions.dance';
 import { ACTIONS_VOCAL } from './scenact/actions.vocal';
+import { ACTIONS_FACE } from './scenact/actions.face';
 import { ACTIONS_MARTIAL } from './scenact/actions.martial';
 import { ACTIONS_XIANXIA } from './scenact/actions.xianxia';
 import { ACTIONS_HERO } from './scenact/actions.hero';
@@ -42,7 +43,7 @@ export const SCENE_TEMPLATES: SceneTemplate[] = [
 ];
 
 export const ACTION_TEMPLATES: ActionTemplate[] = [
-  ...ACTIONS_VOCAL, ...ACTIONS_DANCE, ...ACTIONS_MARTIAL, ...ACTIONS_XIANXIA,
+  ...ACTIONS_VOCAL, ...ACTIONS_FACE, ...ACTIONS_DANCE, ...ACTIONS_MARTIAL, ...ACTIONS_XIANXIA,
   ...ACTIONS_HERO, ...ACTIONS_CINEMA, ...ACTIONS_STAGE,
 ];
 

@@ -48,7 +48,8 @@ export const SCENE_CATEGORIES: Category[] = [
 ];
 
 export const ACTION_CATEGORIES: Category[] = [
-  { id: 'vocal', name: '歌手身段', emoji: '🎙', tip: '只做微动作与表情：脚不离地、手在腰线以上，一个表情或一个手势定住整镜，8 秒里最不容易崩' },
+  { id: 'vocal', name: '歌手身段', emoji: '🎙', tip: '只做身段微动作：脚不离地、手在腰线以上，一个手势定住整镜，8 秒里最不容易崩（50 条，与表情库不重复，可同镜叠用）' },
+  { id: 'face', name: '表情控制', emoji: '😶', tip: '只管一张脸：眉眼、嘴唇、鼻息、喉头、下巴与颈线，不做任何身体调度（50 条，可叠在歌手身段同一镜里）' },
   { id: 'dance', name: '舞蹈律动', emoji: '💃', tip: '街舞、机械舞、芭蕾、水袖、探戈：靠身体节奏撑满一镜（大动作，容易崩手崩腿，适合副歌短促切入）' },
   { id: 'martial', name: '武术近战', emoji: '🥋', tip: '旋踢、肘击、棍花、擒拿：一击一收，带破空与扬尘' },
   { id: 'xianxia', name: '仙侠法术', emoji: '🗡', tip: '结印发阵、御剑、引雷、万剑归宗：能量链要看得见来源与反作用' },

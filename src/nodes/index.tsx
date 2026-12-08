@@ -50,6 +50,7 @@ import {
   STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet, sceneBeatDuet,
   stageBeatEnChorus, applyChorus, STAGE_PLAIN_SCENE, stageSceneTextOf,
   DEFAULT_STAGE_PROMPT_SCENE, DEFAULT_SCENEACT_PROMPT_COMP, applyStageSet,
+  planStageFaces, rerollStageFace, FACE_ACTION_CAT,
   lockFace, lockHands, type StageProp,
 } from '../stagecanvas';
 
@@ -1960,9 +1961,11 @@ type BotShot = {
   sceneName?: string;
   actionId?: string;
   actionName?: string;
-  /** 舞台画布：本镜的舞台动作与（隔几镜才有的）现场道具 */
+  /** 舞台画布：本镜的舞台动作、现场道具与表情（三类各自独立随机，可同镜叠用） */
   propId?: string;
   propName?: string;
+  faceId?: string;
+  faceName?: string;
 };
 
 /** 单人 / 双人 / Pika6 / 故事版 / 场景×动作画布共用的实现。
@@ -2094,6 +2097,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 背景陈设：乐队与 LED 大屏。默认都开（原来是写死在模板里的），关掉就把对应句子整段摘掉。 */
   const [stageBand, setStageBand] = useState(nodeData?.stageBand !== false);
   const [stageScreen, setStageScreen] = useState(nodeData?.stageScreen !== false);
+  /** 表情控制：与「歌手身段」同时选中、同镜叠用（各自用时间种子随机，两个池互不重复）。默认开。 */
+  const [stageFaces, setStageFaces] = useState(nodeData?.stageFaces !== false);
   /** 景模式（应用到舞台画布 / 场景×动作画布）：
    *  - prompt（语词造景，默认）：不出空背景、不合成，场景只写进提示词，模型每镜自己搭；
    *  - plate（像素锁景）：先把场景落成一张 1080P 空背景图，再把人物合成进去，场地由像素锁定。 */
@@ -2465,6 +2470,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const stageBeatsR = stage && stageDuet
       ? planStageBeats(n, (planSeed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, stageActsOn, false)
       : [];
+    // 表情：与身段各自独立的时间种子（换一根盐），一轮内不重复、相邻不撞；双人同镜共用同一表情
+    const stageFacesPlan = stage && stageFaces ? planStageFaces(n, (planSeed ^ 0x5bd1e995) >>> 0) : [];
     // 口播画布：中景半身 / 全景全身 / 产品特写 三档轮换，第 1 镜必半身
     const voPlans = voice ? planVoiceShots(n, planSeed, !!prodRef, voBgOn, voKindMode) : [];
     // 口播画布「随机换背景」：按时间种子逐镜发一条场景（相邻不撞，池子用完才回环）
@@ -2486,6 +2493,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const pair = pairs[i];
       const act = stageBeats[i]?.act || undefined;
       const prop: StageProp | null = stageBeats[i]?.prop || null;
+      const face = stageFacesPlan[i] || undefined;
       const vo = voPlans[i];
       const voScene = voScenePlans[i];
       const m0 = voice ? (vo?.motion || motions[i]) : sceneAct ? sceneMotion(motions[i], pair?.sceneId, stageSizeOpt) : motions[i];
@@ -2503,8 +2511,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         ? [scenePart, vo?.en || '', prodPart].filter(Boolean).join(' ')
         : story ? (sbPlan ? sbPlan.shots[i]?.beat || '' : beats[i]?.text || '')
           : stage ? (stageChorus
-            ? stageBeatEnChorus(act, prop)
-            : (stageDuet ? stageBeatEnDuet(act, stageBeatsR[i]?.act || null, prop) : stageBeatEn(act, prop)))
+            ? stageBeatEnChorus(act, prop, face)
+            : (stageDuet ? stageBeatEnDuet(act, stageBeatsR[i]?.act || null, prop, face) : stageBeatEn(act, prop, face)))
             : pair ? (sceneAct && sceneDuet
               ? (sceneChorus
                 // 合唱：两人同一套动作（右边不再另抽一条），句尾压同向同步
@@ -2540,7 +2548,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? (sceneChorus ? ' · 合唱' : ' · 对唱') : ''}${stage && stageDuet ? (stageChorus ? ' · 合唱' : ' · 对唱') : ''}${(stage || sceneAct) ? (stage ? (stageMode === 'plate' ? ' · 锁景' : ' · 造景') : (sceneMode === 'plate' ? ' · 锁景' : ' · 造景')) : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·造景·空镜' : sbShot.mode === 'pose' ? '·造景·姿态' : '·锁景·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && face ? ` · ${face.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? (sceneChorus ? ' · 合唱' : ' · 对唱') : ''}${stage && stageDuet ? (stageChorus ? ' · 合唱' : ' · 对唱') : ''}${(stage || sceneAct) ? (stage ? (stageMode === 'plate' ? ' · 锁景' : ' · 造景') : (sceneMode === 'plate' ? ' · 锁景' : ' · 造景')) : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·造景·空镜' : sbShot.mode === 'pose' ? '·造景·姿态' : '·锁景·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
         prompt: vocalWrap(stageSetOf(styled)),
         motion: mUsed.text,
@@ -2566,6 +2574,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? { sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName }
           : {}),
         ...(stage && act ? { actionId: act.id, actionName: act.name } : {}),
+        ...(stage && face ? { faceId: face.id, faceName: face.name } : {}),
         ...(stage && prop ? { propId: prop.id, propName: prop.name } : {}),
         // 素材自动绑定：拆镜那一刻的图与音频写进每一镜，后续可逐镜手改
         ...snapshotShotAssets(),
@@ -2835,16 +2844,21 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     persist({ shots: next });
   };
 
-  /** 舞台画布：把某一镜改成「指定动作 + 指定道具」（都可以为空），提示词里就地替换旧的段落 */
-  const applyStageBeat = (shot: BotShot, act: ActionTemplate | null, prop: StageProp | null): Partial<BotShot> => {
-    const text = stage && stageChorus ? stageBeatEnChorus(act, prop) : stageBeatEn(act, prop);
+  /** 舞台画布：把某一镜改成「指定动作 + 指定表情 + 指定道具」（都可以为空），提示词里就地替换旧的段落 */
+  const applyStageBeat = (
+    shot: BotShot, act: ActionTemplate | null, prop: StageProp | null, face: ActionTemplate | null = null,
+  ): Partial<BotShot> => {
+    const text = stage && stageChorus ? stageBeatEnChorus(act, prop, face) : stageBeatEn(act, prop, face);
     const parts = [`镜${shot.n}`, shot.motionLabel || ''];
     if (act) parts.push((stage && stageChorus ? '两人·' : '') + act.name);
+    if (face) parts.push(face.name);
     if (prop) parts.push(prop.name);
     return {
       story: text,
       actionId: act?.id,
       actionName: act?.name,
+      faceId: face?.id,
+      faceName: face?.name,
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
@@ -2858,16 +2872,20 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 舞台画布·双人版：左右各一个动作 + 共用一个道具，标签写成「左：X / 右：Y」方便人工核对 */
   const applyStageBeatDuet = (
     shot: BotShot, actL: ActionTemplate | null, actR: ActionTemplate | null, prop: StageProp | null,
+    face: ActionTemplate | null = null,
   ): Partial<BotShot> => {
-    const text = stage && stageChorus ? stageBeatEnChorus(actL, prop) : stageBeatEnDuet(actL, actR, prop);
+    const text = stage && stageChorus ? stageBeatEnChorus(actL, prop, face) : stageBeatEnDuet(actL, actR, prop, face);
     const parts = [`镜${shot.n}`, shot.motionLabel || ''];
     if (actL) parts.push(`左·${actL.name}`);
     if (actR && !(stage && stageChorus)) parts.push(`右·${actR.name}`);
+    if (face) parts.push(face.name);
     if (prop) parts.push(prop.name);
     return {
       story: text,
       actionId: actL?.id,
       actionName: actL ? `左·${actL.name}${actR && !(stage && stageChorus) ? ` / 右·${actR.name}` : ''}` : (actR ? `右·${actR.name}` : undefined),
+      faceId: face?.id,
+      faceName: face?.name,
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
@@ -2879,15 +2897,24 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     };
   };
 
-  /** 换本镜动作（道具保留） */
-  const applyStageAct = (shot: BotShot, act: ActionTemplate): Partial<BotShot> =>
-    applyStageBeat(shot, act, STAGE_PROPS.find((p) => p.id === shot.propId) || null);
+  /** 换本镜动作（表情与道具保留） */
+  const applyStageAct = (shot: BotShot, act: ActionTemplate): Partial<BotShot> => {
+    const faceNow = shot.faceId ? actionsOf(FACE_ACTION_CAT).find((a) => a.id === shot.faceId) || null : null;
+    return applyStageBeat(shot, act, STAGE_PROPS.find((p) => p.id === shot.propId) || null, faceNow);
+  };
+
+  /** 换本镜表情（动作与道具保留） */
+  const applyStageFace = (shot: BotShot, face: ActionTemplate): Partial<BotShot> =>
+    applyStageBeat(shot, actionsOf(actionCat || STAGE_ACTION_CAT).find((a) => a.id === shot.actionId) || null,
+      STAGE_PROPS.find((p) => p.id === shot.propId) || null, face);
 
   /** 按当前复选框重排整片：勾掉的那类元素直接清空；区间、种子、运镜不动 */
-  const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0) => {
+  const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0, facesOn = stageFaces) => {
     if (!stage || !shots.length) return;
     const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn)
       .map((b, i) => swapNoScreen(b, i, stageScreen));
+    // 表情自排一套：同一根种子派生、独立盐，与身段互不干扰
+    const planF = facesOn ? planStageFaces(shots.length, (seed ^ 0x5bd1e995) >>> 0) : [];
     // 双人：右边那位另排一套动作，两人同镜不撞招
     const planR = stageDuet
       ? planStageBeats(shots.length, (seed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, false)
@@ -2901,10 +2928,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         ? {
           ...base,
           ...(stageChorus
-            ? applyStageBeatDuet(base, plan[i]?.act || null, plan[i]?.act || null, plan[i]?.prop || null)
-            : applyStageBeatDuet(base, plan[i]?.act || null, planR[i]?.act || null, plan[i]?.prop || null)),
+            ? applyStageBeatDuet(base, plan[i]?.act || null, plan[i]?.act || null, plan[i]?.prop || null, planF[i] || null)
+            : applyStageBeatDuet(base, plan[i]?.act || null, planR[i]?.act || null, plan[i]?.prop || null, planF[i] || null)),
         }
-        : { ...base, ...applyStageBeat(s, plan[i]?.act || null, plan[i]?.prop || null) };
+        : { ...base, ...applyStageBeat(s, plan[i]?.act || null, plan[i]?.prop || null, planF[i] || null) };
     });
     setShots(next);
     persist({ shots: next });
@@ -2931,6 +2958,31 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || STAGE_ACTION_CAT);
     if (!act) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyStageAct(s, act) } : s));
+    setShots(next);
+    persist({ shots: next });
+  };
+
+  /** 重排整批表情：只换「本来就有表情」的那几镜，动作、道具、运镜都不动；一条一轮不重复、相邻不撞 */
+  const rerollStageFaces = () => {
+    if (!shots.length || !stage) return;
+    const slots = shots.map((s, i) => (s.faceId ? i : -1)).filter((i) => i >= 0);
+    if (!slots.length) return;
+    const faces = planStageFaces(slots.length, freshSeed());
+    const byIdx = new Map<number, ActionTemplate>();
+    slots.forEach((idx, k) => { if (faces[k]) byIdx.set(idx, faces[k]); });
+    const next = shots.map((s, i) => (byIdx.has(i) ? { ...s, ...applyStageFace(s, byIdx.get(i)!) } : s));
+    setShots(next);
+    persist({ shots: next });
+  };
+
+  /** 只重抽某一镜的表情：避开本镜原表情与同片其它镜用过的 */
+  const rerollStageFaceAt = (idx: number) => {
+    const shot = shots[idx];
+    if (!shot || !stage || !shot.faceId) return;
+    const used = shots.filter((_, i) => i !== idx).map((s) => s.faceId || '');
+    const face = rerollStageFace((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.faceId);
+    if (!face) return;
+    const next = shots.map((s, i) => (i === idx ? { ...s, ...applyStageFace(s, face) } : s));
     setShots(next);
     persist({ shots: next });
   };
@@ -4281,7 +4333,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 {stageVocal !== 'solo' ? ' 近景会裁掉一个人，所以景别池自动切到中全景为主。' : ''}
               </div>
               {styleSection}
-              <div className="lib-head mt8">🎲 动作与道具（勾上即每镜都随机抽一件）</div>
+              <div className="lib-head mt8">🎲 动作 / 道具 / 表情（各自勾选，勾上即每镜都随机抽一条）</div>
               <label className="bot-check" title="勾上＝每一镜都随机排一个舞台动作；不勾＝全程只有演唱律动，不排动作">
                 <input type="checkbox" checked={stageActsOn}
                   onChange={(e) => {
@@ -4290,7 +4342,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                     persist({ stageActsOn: v });
                     if (shots.length) replanStage(v, stagePropsOn);
                   }} />
-                {actionCat === 'dance' ? '💃 舞蹈律动' : actionCat === 'vocal' ? '🎙 歌手身段' : '🎭 舞台动作'}（{countActions(actionCat || undefined)} 条）
+                {actionCat === 'dance' ? '💃 舞蹈律动' : actionCat === 'vocal' ? '🎙 歌手身段' : '🎭 舞台动作'}（{countActions(actionCat || 'vocal+dance')} 条）
               </label>
               <div className="lib-chips">
                 {['vocal', 'dance'].map((id) => {
@@ -4328,6 +4380,23 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🎪 现场道具（{STAGE_PROPS.length} 件）
               </label>
+              <label className="bot-check" title="勾上＝每一镜都叠一个表情变化（眉眼、嘴唇、鼻息、喉头，50 条）；与上面的歌手身段同时选中、同镜叠用，两个池各自用时间种子随机、互不重复。不勾＝只做身段不换表情">
+                <input type="checkbox" checked={stageFaces}
+                  onChange={(e) => {
+                    const v = e.target.checked;
+                    setStageFaces(v);
+                    persist({ stageFaces: v });
+                    if (shots.length) replanStage(stageActsOn, stagePropsOn, seed0, v);
+                  }} />
+                😶 表情控制（{countActions(FACE_ACTION_CAT)} 条）
+              </label>
+              {stage && stageFaces && shots.length > 0 && (
+                <div className="lib-chips">
+                  <button className="bot-chip" disabled={busy} title="整批重排表情：动作与道具不动，一条一轮不重复" onClick={rerollStageFaces}>
+                    🎲 重排表情
+                  </button>
+                </div>
+              )}
               <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下生效）' : ''}`}>
                 <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode !== 'ref' || stageMode !== 'plate'}
                   onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
@@ -4422,8 +4491,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 这两条都会自动改写模板里「单镜不切」「不要倾斜」的约束，不用手改提示词。
                 <b>舞台动作</b>和<b>现场道具</b>勾上就<b>每镜都有</b>，
                 相邻两镜不撞同一件；不勾就整片干净，只有主唱在唱。
-                动作默认只用<b>歌手身段</b>（{countActions('vocal')} 条微动作：闭眼收声、抬眼直视、重心左右换、手指打拍…），
+                动作默认只用<b>歌手身段</b>（{countActions('vocal')} 条微动作：重心左右换、手指打拍、单臂缓抬…），
                 脚不离地、手始终在腰线以上、不做位移；想要副歌爆点可以切到<b>舞蹈律动</b>，或两类混抽。
+                <b>表情控制</b>（{countActions(FACE_ACTION_CAT)} 条）是独立的一份池，和身段<b>同时勾选</b>时每镜各抽一条叠进同一句提示词，
+                两个池各用自己的时间种子、互不重复；只勾表情就是“人不动、只换脸”。
                 人物始终是图1那张脸；{stageMode === 'prompt'
                   ? <>场地由提示词里的<b>场景句</b>现搭（语词造景，不烧背景图）</>
                   : <>站在<b>合成好并锁进像素</b>的舞台上唱（像素锁景）</>}
@@ -4651,7 +4722,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                       <span className="muted tiny-text">动作</span>
                       {s.actionName
                         ? <button className="bot-chip on" title={s.story || ''} style={{ cursor: 'default' }}>{s.actionName}</button>
-                        : <span className="bot-chip" title="这一镜按间隔没有排动作，主唱只做演唱律动" style={{ cursor: 'default', opacity: 0.65 }}>无（演唱 hold）</span>}
+                        : <span className="bot-chip" title="这一镜没有排动作（动作没勾，或表情控制单独开着）" style={{ cursor: 'default', opacity: 0.65 }}>无（演唱 hold）</span>}
                       {!!s.propName && (
                         <>
                           <span className="muted tiny-text">道具</span>
@@ -4659,8 +4730,16 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                         </>
                       )}
                       {!!s.actionName && (
-                        <button className="bot-mini" title="只重抽这一镜的舞蹈动作（道具、区间、种子、运镜都不变）"
+                        <button className="bot-mini" title="只重抽这一镜的舞蹈动作（表情、道具、区间、种子、运镜都不变）"
                           disabled={busy} onClick={() => rerollStageAt(i)}>🎲</button>
+                      )}
+                      {!!s.faceName && (
+                        <>
+                          <span className="muted tiny-text">表情</span>
+                          <button className="bot-chip on" title="表情控制：与身段同镜叠用，两个池各自随机" style={{ cursor: 'default' }}>{s.faceName}</button>
+                          <button className="bot-mini" title="只重抽这一镜的表情（动作、道具、运镜都不变）"
+                            disabled={busy} onClick={() => rerollStageFaceAt(i)}>🎲</button>
+                        </>
                       )}
                     </div>
                   )}

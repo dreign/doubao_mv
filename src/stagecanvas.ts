@@ -38,6 +38,9 @@ export function lockHands(tpl: string): string {
  *  舞蹈律动仍在池里，想拍副歌爆点的那几镜可以在界面上切过去 */
 export const STAGE_ACTION_CAT = 'vocal';
 
+/** 表情类别：只管一张脸，与歌手身段同时选中、同镜叠用（两个池各自用时间种子随机，互不重复） */
+export const FACE_ACTION_CAT = 'face';
+
 /** 舞台画布可选的模型链：四条都支持「图1 人物 + 图2 舞台 + 音频驱动口型」，差别只在步数与耗时 */
 export type StageChain = {
   id: string;
@@ -220,11 +223,25 @@ export function rerollStageAction(
   return use[Math.floor(rand() * use.length) % use.length];
 }
 
-/** 本镜舞台段落（英文）：一个动作 + 可选的现场道具；两样都没有就返回空（提示词里只靠模板的主唱句） */
-export function stageBeatEn(act: ActionTemplate | undefined | null, prop: StageProp | null): string {
+/** 表情排布：与「歌手身段」用各自独立的时间种子随机（一轮内不重复、相邻两镜不撞），
+ *  两个池互不重复，所以同一镜可以同时挂一个身段 + 一个表情。 */
+export const planStageFaces = (n: number, seed: number): ActionTemplate[] =>
+  planStageActions(n, seed, FACE_ACTION_CAT);
+
+/** 单镜重抽表情：避开本镜原表情与同片已用过的 */
+export const rerollStageFace = (seed: number, usedIds: string[], avoidId: string): ActionTemplate | null =>
+  rerollStageAction(seed, usedIds, avoidId, FACE_ACTION_CAT);
+
+/** 本镜舞台段落（英文）：一个动作 + 可选表情 + 可选的现场道具；全空就返回空（只靠模板的主唱句） */
+export function stageBeatEn(
+  act: ActionTemplate | undefined | null,
+  prop: StageProp | null,
+  face?: ActionTemplate | null,
+): string {
   const a = act ? `Action on stage: ${act.en}.` : '';
+  const f = face ? `Face on stage: ${face.en}.` : '';
   const p = prop ? `Live detail: ${prop.en}.` : '';
-  return `${a}${p}`.trim();
+  return `${a}${f}${p}`.trim();
 }
 
 /** 舞台收尾的脸部锁定。
@@ -447,11 +464,13 @@ export function stageBeatEnDuet(
   left: ActionTemplate | undefined | null,
   right: ActionTemplate | undefined | null,
   prop: StageProp | null,
+  face?: ActionTemplate | null,
 ): string {
   const l = left ? `The singer on the left ${left.en}.` : 'The singer on the left keeps her eyes on the lens and sings the line, shoulders loose.';
   const r = right ? `The singer on the right ${right.en}.` : 'The singer on the right sings the same line a half beat behind her, head easing with the beat.';
+  const f = face ? `The face of the singer on the left ${face.en}; the singer on the right holds exactly the same expression on the same beat.` : '';
   const p = prop ? `Live detail: ${prop.en}.` : '';
-  return `Both singers open their mouths on the same syllable. ${l} ${r} ${p}`.trim();
+  return `Both singers open their mouths on the same syllable. ${l} ${r} ${f} ${p}`.trim();
 }
 
 /* ───────────────────────── 像素锁景 / 语词造景 ───────────────────────── */
@@ -494,14 +513,18 @@ export function applyChorus(prompt: string): string {
 export function stageBeatEnChorus(
   act: ActionTemplate | undefined | null,
   prop: StageProp | null,
+  face?: ActionTemplate | null,
 ): string {
   // ActionTemplate.en 是第三人称单数动词流（"closes her eyes…"），所以主语只能挂单数「the singer on the left」；
   // 「两人都做同一套」用后半句「the other does exactly the same thing on the same beat」表达，语法才成立。
   const a = act
     ? `The singer on the left ${act.en}; the singer on the right does exactly the same thing on the same beat.`
     : 'Both singers keep their eyes on the lens and sing the same line together, shoulders loose, bodies moving in the same rhythm.';
+  const f = face
+    ? `The face of the singer on the left ${face.en}; the singer on the right wears exactly the same expression on the same beat.`
+    : '';
   const p = prop ? (`Live detail: ${prop.en}.`) : '';
-  return ('Both mouths open on exactly the same syllable at exactly the same moment. ' + a + ' ' + p).trim();
+  return ('Both mouths open on exactly the same syllable at exactly the same moment. ' + a + ' ' + f + ' ' + p).trim();
 }
 
 
