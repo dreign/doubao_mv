@@ -14,8 +14,9 @@ import {
   expandStory, fillStoryTemplate, DEFAULT_STORY_PROMPT, upgradeStoryTemplate,
 } from '../story';
 import {
-  planStoryboard, fillStoryboardPrompt, upgradeStoryboardTemplate, DEFAULT_STORYBOARD_PROMPT,
+  planStoryboard, planTableStory, fillStoryboardPrompt, upgradeStoryboardTemplate, DEFAULT_STORYBOARD_PROMPT,
 } from '../storyboard';
+import { parseShotTable } from '../storytable';
 import {
   planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt, freshSeed,
   fitMotionConstraints, duetRightFor,
@@ -1924,6 +1925,11 @@ type BotShot = {
   /** 首尾帧的动线参数（人物水平偏移与占比），逐镜可手改 */
   ffXoff?: { from: number; to: number };
   ffScale?: { from: number; to: number };
+  /** 分镜表驱动的三档：empty 只出空景 / pose 人物与场景分两图喂 / stand 抠人合成首尾帧 */
+  ffMode?: 'empty' | 'pose' | 'stand';
+  /** 表里的画面描述与口播短句（界面展示；口播不写进提示词，免得被念出来） */
+  ffPic?: string;
+  ffLine?: string;
   /** 视频风格（场景×动作 / 舞台画布）：本镜锁定的风格 id 与中文名 */
   videoStyleId?: string;
   videoStyleName?: string;
@@ -2370,13 +2376,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const avail = total;
     if (avail < 3) { setError('可用时长不足 3 秒，请把起点往前调或加大截取时长'); return; }
     const perSec = Math.max(2, Math.min(20, Math.round(per) || 5));
+    // 故事概要里如果贴了一张分镜表（|镜号|时长|画面描述|口播提示|），就以表为准：
+    // 镜数＝表的行数、每镜时长＝表里的秒数、镜序＝表里的镜号。用户已经定好镜头，不再替他随机。
+    const table = story ? parseShotTable(synopsis) : null;
     let n = count.trim() ? Math.round(Number(count)) : Math.floor(avail / perSec);
+    if (table && table.length) n = table.length;
     if (!Number.isFinite(n) || n < 1) n = 1;
     // 不再有 60 镜的天花板：能拆多少镜只由「可用时长」决定，下限是每镜 3 秒（per 更小时按 per）。
     // 以前是「先夹到 60 再一镜一镜往下减」，填 300 会白算 240 次；这里直接算出来。
     const minShot = Math.min(3, perSec);
-    n = Math.min(n, Math.max(1, Math.floor(avail / minShot)));
-    const base = Math.floor(avail / n);
+    // 表驱动的镜数不按时长截断：表里写了几行就做几镜（时长不够时后面的镜会被音频兜到 0 秒，界面会提示）
+    if (!table) n = Math.min(n, Math.max(1, Math.floor(avail / minShot)));
+    const base = table ? perSec : Math.floor(avail / n);
     // 场景×动作 / 舞台 / 口播版：每次拆镜现取一个时间戳种子（没显式传种子时）。
     // 以前沿用节点里写死的 baseSeed，点一百次「拆镜」也只会拿到同一套组合顺序。
     const planSeed = (sceneAct || stage || voice) ? (rerollSeed ?? freshSeed()) >>> 0 : seed0;
@@ -2389,8 +2400,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const stageSizeOpt = sceneAct && motionStyle === 'stage' ? { ignoreHint: true } : undefined;
     // 故事扩写：一段概要 → n 段逐镜故事，同 seed 可复现
     const beats = story && !flf ? expandStory(synopsis, n, planSeed, motions.map((m) => m.size)) : [];
-    // 故事画布 · 首尾帧：先立 4 幕叙事弧线，再给每镜一条「角色动线 + 运镜」，首帧/尾帧从动线反推
-    const sbPlan = (story && flf) ? planStoryboard(synopsis, n, planSeed) : null;
+    // 故事画布 · 首尾帧：先立 4 幕叙事弧线，再给每镜一条「角色动线 + 运镜」，首帧/尾帧从动线反推。
+    // 贴了分镜表时改走表驱动：镜号/时长/画面描述按表来，只由引擎决定要不要合成人物。
+    const sbPlan = (story && (flf || table))
+      ? (table ? planTableStory(table, planSeed) : planStoryboard(synopsis, n, planSeed))
+      : null;
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, sceneDuet ? duetPickOpts : pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
@@ -2411,7 +2425,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const list: BotShot[] = [];
     let cur = s0;
     for (let i = 0; i < n; i++) {
-      const len = i === n - 1 ? (s0 + avail) - cur : base;
+      // 末尾一镜吃掉剩余时长；表驱动时每镜按表里的秒数走（表比音频长就截到剩余，短就留白）
+      const rowSec = table ? Math.max(1, Math.round(table[i]?.sec || perSec)) : base;
+      const len = i === n - 1
+        ? (table ? Math.max(1, Math.min(rowSec, (s0 + avail) - cur)) : (s0 + avail) - cur)
+        : (table ? Math.max(1, Math.min(rowSec, (s0 + avail) - cur)) : base);
       if (len <= 0) break;
       const pair = pairs[i];
       const act = stageBeats[i]?.act || undefined;
@@ -2454,7 +2472,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         : (voice && voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE
           : tpl;
       // 首尾帧模式用全英文模板：故事/动线/运镜都是英文句，混进旧的中文模板会把整段读成台词
-      const tplSb = (story && flf && tpl === DEFAULT_STORY_PROMPT) ? DEFAULT_STORYBOARD_PROMPT : tpl;
+      const tplSb = (story && (flf || table) && tpl === DEFAULT_STORY_PROMPT) ? DEFAULT_STORYBOARD_PROMPT : tpl;
       const rawPrompt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, beatText)
         : story ? (sbShot ? fillStoryboardPrompt(tplSb, mUsed, sbShot) : fillStoryTemplate(tpl, mUsed, beatText, scene)) : fillTemplate(tpl, m, scene);
       const st = styles[i];
@@ -2462,7 +2480,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}·首尾帧` : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·空镜' : sbShot.mode === 'pose' ? '·姿态' : '·首尾帧'}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
         prompt: duetOn ? applyDuet(styled) : styled,
         motion: mUsed.text,
@@ -2476,6 +2494,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? {
             ffScene: sbShot.scene, ffFirst: sbShot.first, ffLast: sbShot.last,
             ffXoff: sbShot.xoff, ffScale: sbShot.scale,
+            ...(sbShot.mode ? { ffMode: sbShot.mode, ffPic: sbShot.pic, ffLine: sbShot.line } : {}),
           }
           : {}),
         ...(voice && vo ? { voKind: vo.kind } : {}),
@@ -3252,17 +3271,22 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 故事画布 · 首尾帧：先出一张空背景（Qwen2.1-Turbo，1080P），再把同一个人
       // 按「首帧站位/尾帧站位」合成两次 —— 同背景同人、只差位移与占比，
       // H3 的 FL2VA 才能在两个锚点之间做平滑过渡（两帧换成不同背景会直接硬切，已实测）。
-      if (story && flf && shot.ffScene) {
+      // 贴了分镜表时按表里的三档走（ffMode）：empty 空镜只出背景、pose 姿态不合成、stand 才是首尾帧
+      if (story && shot.ffScene && (flf || shot.ffMode)) {
+        const mode: 'empty' | 'pose' | 'stand' = shot.ffMode || 'stand';
         const xo = shot.ffXoff || { from: 0, to: 0 };
         const sc = shot.ffScale || { from: 0.56, to: 0.56 };
         const srcKey = `${mainImage}|${shot.ffScene}|${xo.from}|${xo.to}|${sc.from}|${sc.to}|${params.width}x${params.height}`;
         let bgPath = shot.ffBg || '';
         let firstImg = shot.ffFirstImg || '';
         let lastImg = shot.ffLastImg || '';
-        if (shot.ffSrc !== srcKey || !firstImg || !lastImg) {
+        if (mode === 'pose') {
+          // 姿态镜（躺/坐/被窝）：定妆照是站姿，合成到床上会跟描述打架 → 不烧图，人物图直接当参考
+          firstImg = ''; lastImg = '';
+        } else if (shot.ffSrc !== srcKey || (mode === 'empty' ? !bgPath : (!firstImg || !lastImg))) {
           firstImg = ''; lastImg = '';
           try {
-            setNotice(`镜${shot.n} 首尾帧：正在生空背景图（1080P，约 30~60 秒）`);
+            setNotice(`镜${shot.n} ${mode === 'empty' ? '空镜' : '首尾帧'}：正在生空背景图（1080P，约 30~60 秒）`);
             if (!bgPath) {
               const bg = await api.stageBackdrop({
                 prompt: shot.ffScene, negative: JUWU_NEGATIVE,
@@ -3270,28 +3294,38 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               });
               bgPath = bg.path;
             }
-            setNotice(`镜${shot.n} 首尾帧：背景图出来了，正在合成首帧与尾帧`);
-            const f1 = await api.stageComposite({
-              person: mainImage, bg: bgPath, width: params.width, height: params.height,
-              fgScale: sc.from, xoff: xo.from, relight: false,
-            });
-            const f2 = await api.stageComposite({
-              person: mainImage, bg: bgPath, width: params.width, height: params.height,
-              fgScale: sc.to, xoff: xo.to, relight: false,
-            });
-            firstImg = f1.path;
-            lastImg = f2.path;
+            // 空镜到这一步就完事：没有人物可合成，背景图本身就是要提交的那一帧
+            if (mode !== 'empty') {
+              setNotice(`镜${shot.n} 首尾帧：背景图出来了，正在合成首帧与尾帧`);
+              const f1 = await api.stageComposite({
+                person: mainImage, bg: bgPath, width: params.width, height: params.height,
+                fgScale: sc.from, xoff: xo.from, relight: false,
+              });
+              const f2 = await api.stageComposite({
+                person: mainImage, bg: bgPath, width: params.width, height: params.height,
+                fgScale: sc.to, xoff: xo.to, relight: false,
+              });
+              firstImg = f1.path;
+              lastImg = f2.path;
+            }
           } catch (e: any) {
             firstImg = ''; lastImg = ''; bgPath = '';
             setNotice(`镜${shot.n} 首尾帧没做成（${e?.message || '未知原因'}），这一镜退回单帧参考模式`);
           }
           list = list.map((s, i) => (i === idx
-            ? { ...s, ffBg: bgPath || undefined, ffFirstImg: firstImg || undefined, ffLastImg: lastImg || undefined, ffSrc: firstImg && lastImg ? srcKey : undefined }
+            ? { ...s, ffBg: bgPath || undefined, ffFirstImg: firstImg || undefined, ffLastImg: lastImg || undefined, ffSrc: (firstImg && lastImg) || (mode === 'empty' && bgPath) ? srcKey : undefined }
             : s));
           setShots(list);
           persist({ shots: list });
         }
-        if (firstImg && lastImg) {
+        // 三档收口：空镜提交背景图这一张；姿态镜提交人物定妆照；站姿镜才是两帧首尾
+        if (mode === 'empty' && bgPath) {
+          submitImage = bgPath;
+          submitImage2 = null;
+        } else if (mode === 'pose') {
+          submitImage = mainImage;
+          submitImage2 = null;
+        } else if (firstImg && lastImg) {
           submitImage = firstImg;
           submitImage2 = lastImg;
           // 老镜（拆镜早于首尾帧开关）提示词里没有 Setting/Movement 段：用默认 FLF 模板按本镜文字重建；
@@ -3311,7 +3345,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
       // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
-      const wfForShot = (story && flf && submitImage2) ? 'Minimax+H3+FLF+Pika6' : workflowId;
+      const wfForShot = (story && submitImage2) ? 'Minimax+H3+FLF+Pika6' : workflowId;
       const { runId } = await api.runWorkflow({
         workflowId: wfForShot,
         image: submitImage,
@@ -3856,11 +3890,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               </select>
             </label>
           )}
-          <label className="bot-line" title="写一小段故事就行，拆镜时会自动润色扩写到足够每一镜的长度；每镜故事还能单独手改">
-            <b>故事概要</b>（拆镜时润色改写到每一镜）
-            <textarea rows={5} value={synopsis} placeholder="例：深夜，一名旅人独自走在雨后的旧街。他在老店门前停下，推开那扇门，与多年未见的老友重逢。"
+          <label className="bot-line" title="写一小段故事就行，拆镜时会自动润色扩写到足够每一镜的长度；每镜故事还能单独手改。也可以直接粘一张分镜表（|镜号|时长|画面描述|口播提示|），拆镜时按表里的镜号/秒数/画面逐镜出片，不再按 4 幕随机排">
+            <b>故事概要</b>（拆镜时润色改写到每一镜，或直接粘分镜表）
+            <textarea rows={7} value={synopsis} placeholder={'例：深夜，一名旅人独自走在雨后的旧街。他在老店门前停下，推开那扇门，与多年未见的老友重逢。\n\n也可以直接粘分镜表：\n|镜号|时长|画面描述|口播提示（短句）|\n| ---- | ---- | ---- | ---- |\n|1|5s|清晨卧室，窗帘漏进柔和晨光，床铺安静空着|清晨，天光悄悄落进房间|\n|2|5s|女孩躺在被窝里，眼闭着，神态安稳熟睡|女孩还沉浸在睡梦之中|'}
               onChange={(e) => { setSynopsis(e.target.value); persist({ synopsis: e.target.value }); }} />
           </label>
+          {synopsis.trim().startsWith('|') || /\|\s*镜号/.test(synopsis) ? (
+            <div className="muted tiny-text mt4" style={{ color: '#7fe3a1' }}>
+              识别到分镜表：按表里的镜号 / 秒数 / 画面描述逐镜出片（口播提示只做备注，不进提示词，免得被念出来）。
+              空镜（描述里没有人）只出背景图；躺 / 坐 / 抬臂这类姿态不合成人物，改由模型按描述自搭；站 / 走才走首尾帧合成。
+            </div>
+          ) : null}
           <label className="bot-line" style={{ alignItems: 'flex-start', gap: 8 }}
             title="首尾帧模式：拆镜时把线索写成 4 幕的一条故事，每镜先定「角色动线（从哪个站位走到哪个站位）+ 运镜」，再据此出一张空背景，同一个人按首帧站位/尾帧站位各合成一次，两张图交给 H3 FL2VA（first_frame / last_frame）。同背景同人、只差位移与占比，两帧之间才会平滑过渡；换成两张不同背景会直接硬切（实测）。">
             <input type="checkbox" checked={flf} onChange={(e) => {
@@ -4719,3 +4759,4 @@ export const nodeTypes = {
 export function sectionColor(section: string) {
   return SECTION_COLOR[section] || '#94a3b8';
 }
+

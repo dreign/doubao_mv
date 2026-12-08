@@ -19,6 +19,7 @@
  */
 
 import { motionRand, type Motion } from './motion';
+import type { ShotRow } from './storytable';
 
 export type ActId = 'setup' | 'develop' | 'turn' | 'resolve';
 
@@ -59,6 +60,17 @@ export type StoryShot = {
   beat: string;
   /** 界面展示的整镜中文 */
   cn: string;
+  /**
+   * 表驱动镜头（用户在故事概要里贴了分镜表）才有的三档处理方式：
+   *  - empty：本镜没有人（空镜）→ 只出空背景图当参考帧
+   *  - pose：人物是躺/坐/跪这类姿态，定妆照是站姿，硬合成会被模型顶回去 → 人物图 + 场景图分别喂给模型
+   *  - stand：站姿、走位 → 抠人合成首帧/尾帧，走 FL2VA
+   */
+  mode?: 'empty' | 'pose' | 'stand';
+  /** 表里的画面描述原文（中文，界面展示） */
+  pic?: string;
+  /** 表里的口播短句（中文，界面展示；不写进提示词，免得被当成台词念出来） */
+  line?: string;
 };
 
 export type StoryPlan = {
@@ -432,6 +444,253 @@ export function fillStoryboardPrompt(tpl: string, m: Motion, shot: StoryShot): s
   // 全景里不写「脸要清晰」，那会把人物拉大；改成整体轮廓与服装清楚
   if (wide) t = t.replace('The face stays sharp and evenly lit', 'The silhouette and outfit stay clear');
   return pad(t.replace(/\{story\}/g, shot.beat).replace(/\{motion\}/g, m.text));
+}
+
+/* ------------------------------------------------------------------------- *
+ * 表驱动：用户直接贴分镜表（镜号 | 时长 | 画面描述 | 口播提示）
+ *
+ * 和上面 4 幕随机那条路的分工：
+ *  - 随机那条：用户只给一句线索，镜怎么切由引擎决定；
+ *  - 表驱动这条：镜号、时长、画面用户已经定了，引擎只负责把中文描述落成
+ *    「场景句 + 光线 + 动线 + 运镜」四段英文，并决定这一镜要不要合成人物。
+ *
+ * 三档处理（定妆照永远是站姿，这是硬限制）：
+ *  - empty：描述里没有人（"床铺安静空着"）→ 只出空背景图当参考帧，人物不参与；
+ *  - pose：躺 / 坐 / 跪 / 被窝 → 站姿抠像合成到床上会跟描述打架，改成
+ *          「人物图 + 场景图」两张参考分别喂模型，姿态交给模型自己生成；
+ *  - stand：站 / 走 / 转身 → 抠人合成首帧、尾帧，走 FL2VA，动线最稳。
+ * ------------------------------------------------------------------------- */
+
+/** 分镜表里常见的室内小景（原 PLACES 偏 MV 外景，卧室/床边/客厅这些一个都没有） */
+const TABLE_PLACES: StoryPlace[] = [
+  { id: 'bedroom', cn: '清晨卧室', en: 'a quiet bedroom, curtains half drawn at the window, a made-up bed and a small side table', interior: true, kw: /卧室|床铺|床头|被窝|房间|屋内/ },
+  { id: 'bedside', cn: '床边', en: 'beside the bed in a dim room, one lamp on the side table, bare floorboards', interior: true, kw: /床/ },
+  { id: 'parlour', cn: '旧客厅', en: 'an old living room with a low sofa, a tall window and bare walls', interior: true, kw: /客厅|沙发|起居/ },
+  { id: 'kitchen', cn: '小厨房', en: 'a small kitchen with a tiled counter and one warm hanging light', interior: true, kw: /厨房|灶台/ },
+  { id: 'car', cn: '车内', en: 'inside a car, dashboard lights on and rain running down the windscreen', interior: true, kw: /车内|车里|驾驶|副驾/ },
+  { id: 'liftlobby', cn: '夜间走廊', en: 'an empty hotel corridor at night, one lit lift door at the far end', interior: true, kw: /电梯|酒店|走廊/ },
+  { id: 'bareflat', cn: '空房间', en: 'a bare empty room with a single window and pale walls', interior: true, kw: /空房间|空房|空地/ },
+  ...PLACES,
+];
+
+/** 中文画面描述 → 英文片段（只认要素，不做逐字翻译：翻出来的长句会被模型当台词念） */
+const PIC_LEX: Array<{ re: RegExp; en: string; key: string }> = [
+  { re: /清晨|早晨|黎明|天刚亮/, en: 'an early morning', key: 'time' },
+  { re: /深夜|夜晚|夜里|夜/, en: 'deep night', key: 'time' },
+  { re: /黄昏|傍晚|夕阳|落日/, en: 'low late afternoon light', key: 'time' },
+  { re: /窗帘|窗/, en: 'curtains half drawn at the window', key: 'win' },
+  { re: /晨光|天光|阳光|光线|漏进|洒进/, en: 'soft light spilling across the room', key: 'light' },
+  { re: /床铺|被子|棉被|被窝|床/, en: 'the bed and its quilt', key: 'bed' },
+  { re: /空着|空无一人|没有人|安静空|只留下/, en: 'the place left empty and undisturbed', key: 'empty' },
+  { re: /女孩|少女|女生|女人/, en: 'a young woman', key: 'who' },
+  { re: /男孩|少年|男生|男人|男子/, en: 'a young man', key: 'who' },
+  { re: /躺|卧/, en: 'lying down', key: 'pose' },
+  { re: /闭眼|闭着|眼闭|合眼/, en: 'eyes closed', key: 'eyes' },
+  { re: /熟睡|安睡|睡着|睡梦|沉睡/, en: 'sleeping peacefully', key: 'sleep' },
+  { re: /抬起|举起|抬|举/, en: 'lifting both arms', key: 'arm' },
+  { re: /伸懒腰|舒展|伸展|伸/, en: 'stretching slowly', key: 'stretch' },
+  { re: /坐/, en: 'sitting up', key: 'sit' },
+  { re: /站|立/, en: 'standing', key: 'stand' },
+  { re: /穿过|走向|走去|走/, en: 'walking through the space', key: 'walk' },
+  { re: /转身|回头/, en: 'turning back toward the lens', key: 'turn' },
+  { re: /望向|看着|凝视|望/, en: 'looking off into the distance', key: 'look' },
+  { re: /门|门口/, en: 'the doorway', key: 'door' },
+  { re: /街|马路|街口/, en: 'a street beyond', key: 'street' },
+  { re: /雨/, en: 'rain falling', key: 'rain' },
+  { re: /灯|台灯|灯光/, en: 'a single lamp holding the only light', key: 'lamp' },
+];
+
+/** 把一句中文画面描述压成一句英文（景 → 光 → 人 → 姿态 → 动作，取前 6 个要素） */
+export function picToEnglish(pic: string): string {
+  const used = new Set<string>();
+  const parts: string[] = [];
+  for (const item of PIC_LEX) {
+    if (used.has(item.key)) continue;
+    if (!item.re.test(pic)) continue;
+    used.add(item.key);
+    parts.push(item.en);
+    if (parts.length >= 6) break;
+  }
+  if (!parts.length) return '';
+  return `${cap(parts[0])}${parts.length > 1 ? ', ' + parts.slice(1).join(', ') : ''}.`;
+}
+
+/** 从中文描述里认出光线；认不出就按幕的时间走 */
+function lightFromPic(act: ActId, pic: string): string {
+  if (/清晨|早晨|黎明|天刚亮/.test(pic)) return 'thin morning light, soft and low, the room still half asleep';
+  if (/黄昏|傍晚|夕阳|落日/.test(pic)) return 'warm low sun raking across the frame, long shadows';
+  if (/深夜|夜晚|夜里|夜/.test(pic)) return 'cold night light from one source, deep shadows around it';
+  if (/雨/.test(pic)) return 'grey rainy daylight, flat and diffuse, wet surfaces catching it';
+  const tone = LIGHTS[act];
+  return tone.lines[0];
+}
+
+/** 分镜表用的空间层次：原来的 SPACES 都写了「walking path」，卧室、床边这些静态小景用不了 */
+const TABLE_SPACES = [
+  'the foreground stays soft and out of focus, the middle ground holds the room, the far wall keeps its own detail',
+  'the frame reads in layers, near objects at both edges, the room open in the middle, the far wall receding behind it',
+  'the floor runs unbroken from the bottom edge into the room, furniture stacked in receding layers',
+  'one plane of light crosses the middle ground, the near surface stays quiet and the far wall holds its texture',
+];
+
+/** 中文描述里的时间 → 光线；整张表同一个时间就全片用同一个光（三镜都在清晨，不该一镜暖、一镜红） */
+function timeOf(pic: string): 'morning' | 'evening' | 'night' | 'rain' | '' {
+  if (/清晨|早晨|黎明|天刚亮/.test(pic)) return 'morning';
+  if (/黄昏|傍晚|夕阳|落日/.test(pic)) return 'evening';
+  if (/深夜|夜晚|夜里/.test(pic)) return 'night';
+  if (/雨/.test(pic)) return 'rain';
+  return '';
+}
+const LIGHT_OF_TIME: Record<string, string> = {
+  morning: 'thin morning light, soft and low, the room still half asleep',
+  evening: 'warm low sun raking across the frame, long shadows',
+  night: 'cold night light from one source, deep shadows around it',
+  rain: 'grey rainy daylight, flat and diffuse, wet surfaces catching it',
+};
+
+/** 中文描述里的人物状态 → 表演句；认不出就给一句中性的，别让随机情绪跟动作打架（躺着却「正要唱」） */
+function whoFromPic(pic: string): string {
+  if (/熟睡|安睡|睡着|睡梦|沉睡/.test(pic)) return 'eyes closed, breath slow and even, the face completely at rest';
+  if (/闭眼|闭着|眼闭/.test(pic)) return 'eyes closed, jaw loose, the face quiet';
+  if (/笑|微笑|欢喜/.test(pic)) return 'a faint smile, eyes soft, the mouth relaxed';
+  if (/哭|泪|悲/.test(pic)) return 'eyes wet, brows drawn together, the mouth holding still';
+  if (/望|看|凝视/.test(pic)) return 'eyes fixed on something out of frame, brows a little raised';
+  return 'calm face, lips closed, eyes steady, the body quiet';
+}
+
+export function planTableStory(rows: ShotRow[], seed: number): StoryPlan {
+  const count = Math.max(1, rows.length);
+  const rand = motionRand((seed >>> 0) + 0x7f3a);
+  const ranges = actRanges(count);
+  const spaces = ranges.map(() => TABLE_SPACES[Math.floor(rand() * TABLE_SPACES.length) % TABLE_SPACES.length]);
+  // 整张表的时间先定下来：有一镜写了「清晨」就全表按清晨走，除非某镜自己写了别的时段
+  const globalTime = rows.map((r) => timeOf(String(r.pic || ''))).find(Boolean) || '';
+  const shots: StoryShot[] = [];
+  let station = 2; // 默认站中间，站姿镜从这里开始走
+  let prevPlace: StoryPlace | null = null;
+
+  for (let i = 0; i < count; i++) {
+    const row = rows[i];
+    const ri = Math.max(0, ranges.findIndex((r) => i >= r.from && i < r.to));
+    const seg = ranges[ri] || ranges[0];
+    const act = seg.act;
+    const pic = String(row.pic || '').trim();
+
+    // 场所：先认表里写得最具体的那个景；这一镜没写景就接上一镜的景（同一场戏别突然换屋子）
+    const hit = TABLE_PLACES.filter((p) => p.kw.test(pic));
+    const place: StoryPlace = hit[0] || prevPlace || TABLE_PLACES.find((p) => p.id === 'bareflat')!;
+    prevPlace = place;
+    const rowTime = timeOf(pic);
+    const light = rowTime ? LIGHT_OF_TIME[rowTime] : globalTime ? LIGHT_OF_TIME[globalTime] : lightFromPic(act, pic);
+    const space = spaces[ri];
+
+    // 三档：先判有没有人，再判是不是躺/坐/抬臂这类站姿定妆照做不出来的姿态
+    const hasPersonWord = /女孩|男孩|少女|少年|女生|男生|女人|男人|女子|男子|她|他|人站|站着|走来/.test(pic);
+    const empty = !hasPersonWord && /空着|空无一人|没有人|空无|无人|只留下|安静空/.test(pic);
+    const pose = !empty && /躺|卧|睡|被窝|坐|蹲|跪|趴|抬臂|举起|伸懒腰|舒展/.test(pic);
+    const mode: 'empty' | 'pose' | 'stand' = empty ? 'empty' : pose ? 'pose' : 'stand';
+
+    // 动线：站姿镜按描述里的走向给位移；姿态镜和空镜都钉住不动（动一下就散了）
+    let mv: MoveDef = MOVES.find((m) => m.id === 'still-shift')!;
+    if (mode === 'stand') {
+      if (/穿过|横穿|走过|走远/.test(pic)) mv = /\u5411\u5de6|往左|左边/.test(pic) ? MOVES.find((m) => m.id === 'cross-left')! : MOVES.find((m) => m.id === 'cross-right')!;
+      else if (/走近|靠近|迎来|向前/.test(pic)) mv = MOVES.find((m) => m.id === 'walk-in')!;
+      else if (/退|后退|撤离/.test(pic)) mv = MOVES.find((m) => m.id === 'retreat')!;
+      else if (/转身|回头/.test(pic)) mv = MOVES.find((m) => m.id === 'turn-away')!;
+    }
+    const from = station;
+    let to = station;
+    if (mv.kind === 'cross') {
+      const step = /left/.test(mv.id) ? -2 : 2;
+      to = clamp(from + step, 0, STATIONS.length - 1);
+      if (to === from) to = clamp(from - step, 0, STATIONS.length - 1);
+    }
+    if (mode === 'stand') station = to;
+
+    // 运镜：跟动线配对；姿态镜/空镜只用缓推、缓拉、漂移这类不搅局的小动作
+    const cam = mv.kind === 'cross' ? CAMERAS[0]
+      : mv.kind === 'approach' ? CAMERAS[1]
+        : mv.kind === 'retreat' ? CAMERAS[2]
+          : mv.kind === 'turn' ? CAMERAS[3]
+            : (mode === 'stand' ? CAMERAS[1] : (rand() < 0.5 ? CAMERAS[4] : CAMERAS[1]));
+
+    const shotKind = mode === 'stand' ? 'medium' : 'medium';
+    const shotEn = SHOT_EN[shotKind];
+    const base = 0.56;
+    const scaleFrom = clamp(base + (mv.kind === 'retreat' ? 0.06 : 0), 0.4, 0.68);
+    const scaleTo = clamp(base + (mv.kind === 'approach' ? 0.07 : mv.kind === 'retreat' ? -0.08 : mode === 'stand' ? 0.03 : 0), 0.4, 0.68);
+
+    const moveEn = mv.en(STATIONS[from].en, STATIONS[to].en);
+    const picEn = picToEnglish(pic);
+    const who = whoFromPic(pic);
+
+    const sceneEn = capAll(pad(
+      `empty ${place.en}. ${light}. ${space}. ${shotEn}, vertical framing, the ground meets the frame at the bottom, no people in this plate.`,
+    ));
+    const firstEn = mode === 'empty'
+      ? sceneEn
+      : capAll(pad(
+        `the same person as the reference, ${shotEn}, at ${STATIONS[from].en}, seen from slightly below eye level. ${light}. ${space}. `
+        + `${picEn} Face and body fully visible, hands empty, one continuous take.`,
+      ));
+    const lastEn = mode === 'empty'
+      ? sceneEn
+      : capAll(pad(
+        `the same person as the reference, ${shotEn}, at ${STATIONS[to].en}, same place, same light, same outfit. ${light}. ${space}. `
+        + `The body shows the end of the movement: ${mv.en(STATIONS[from].en, STATIONS[to].en).split(',').slice(1, 3).join(',').trim()}. ${picEn}`,
+      ));
+
+    const beat = mode === 'empty'
+      ? capAll(pad(
+        `setting: ${place.en}. light: ${light}. space: ${space}. `
+        + `the frame holds only the place and its light, no people anywhere. `
+        + `camera: ${cam.en}. The surface keeps its texture, nothing moves except what the light and air do.`,
+      ))
+      : capAll(pad(
+        `setting: ${place.en}. light: ${light}. space: ${space}. `
+        + `frame: ${picEn} `
+        + `movement: the figure ${moveEn}. `
+        + `camera: ${cam.en}, the figure stays large enough to read the face for the whole shot. `
+        + `performance: ${who}, small gestures only, no big moves.`,
+      ));
+
+    const cn = `${SHOT_CN[shotKind]}｜${place.cn}｜${mode === 'empty' ? '空镜' : mode === 'pose' ? '姿态（模型自由生成）' : '站姿·首尾帧'}`
+      + `${row.sec ? `｜${row.sec}s` : ''}`
+      + `${pic ? `｜${pic}` : ''}${row.line ? `｜口播：${row.line}` : ''}`;
+
+    shots.push({
+      n: i + 1,
+      act,
+      actCn: ACTS.find((x) => x.id === act)?.cn || '起',
+      place, light, space, who,
+      move: moveEn,
+      moveCn: mv.cn,
+      camera: cam.en,
+      cameraCn: cam.cn,
+      sizeCn: SHOT_CN[shotKind] || '中景',
+      xoff: { from: STATIONS[from].x, to: STATIONS[to].x },
+      scale: { from: scaleFrom, to: scaleTo },
+      first: firstEn,
+      last: lastEn,
+      scene: sceneEn,
+      beat,
+      cn,
+      mode,
+      pic,
+      line: row.line,
+    });
+  }
+
+  const story = rows
+    .map((r) => `${r.n}. ${r.sec ? `${r.sec}s｜` : ''}${r.pic}${r.line ? `｜口播：${r.line}` : ''}`)
+    .join('\n');
+  return {
+    story,
+    shots,
+    acts: ranges.map((r, k) => ({
+      act: r.act, cn: ACTS.find((x) => x.id === r.act)?.cn || '', placeCn: shots[r.from]?.place.cn || '', from: r.from, to: r.to,
+    })),
+  };
 }
 
 
