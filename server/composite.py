@@ -68,6 +68,7 @@ def main():
     ap.add_argument('--height', type=int, default=1280)
     ap.add_argument('--scale', type=float, default=0.9, help='人物占画面高度比例')
     ap.add_argument('--yoff', type=int, default=0, help='脚底离画面底的像素')
+    ap.add_argument('--xoff', type=float, default=0.0, help='人物水平偏移（占画幅宽度的比例，-0.5~0.5）：首尾帧用它做走位')
     ap.add_argument('--rim', type=float, default=0.55)
     ap.add_argument('--shadow', type=float, default=0.38)
     ap.add_argument('--grain', type=float, default=1.5)
@@ -108,7 +109,8 @@ def main():
 
     # ---- 3. 合成到背景 ----
     bg = cover_resize(Image.open(args.bg), W, H)
-    x0 = max(0, (W - fg_w) // 2)
+    xoff_px = int(round(max(-0.5, min(0.5, args.xoff)) * W))
+    x0 = max(0, min(W - fg_w, (W - fg_w) // 2 + xoff_px))
     y0 = H - fg_h - max(0, args.yoff)
     y0 = max(0, min(H - fg_h, y0))
 
@@ -121,7 +123,7 @@ def main():
         bg_patch = bg_patch[:hh, :ww]
         rgb, a = rgb[:hh, :ww], a[:hh, :ww]
         fg_h, fg_w = hh, ww
-        x0 = max(0, (W - fg_w) // 2)
+        x0 = max(0, min(W - fg_w, (W - fg_w) // 2 + xoff_px))
         y0 = max(0, min(H - fg_h, H - fg_h - max(0, args.yoff)))
         bg_patch = bg[y0:y0 + fg_h, x0:x0 + fg_w]
     outside = a < 0.02

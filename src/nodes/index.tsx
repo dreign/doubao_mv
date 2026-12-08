@@ -14,6 +14,9 @@ import {
   expandStory, fillStoryTemplate, DEFAULT_STORY_PROMPT, upgradeStoryTemplate,
 } from '../story';
 import {
+  planStoryboard, fillStoryboardPrompt, upgradeStoryboardTemplate, DEFAULT_STORYBOARD_PROMPT,
+} from '../storyboard';
+import {
   planSceneActions, rerollPair, pairEnText, DEFAULT_SCENEACT_PROMPT, sceneMotion, fillSceneActPrompt, freshSeed,
   fitMotionConstraints, duetRightFor,
   SCENE_TEMPLATES, ACTION_TEMPLATES, SCENE_ACTION_COMBOS, SCENE_CATEGORIES, ACTION_CATEGORIES,
@@ -1910,6 +1913,17 @@ type BotShot = {
   fuBg?: string;
   fuBase?: string;
   fuBaseSrc?: string;
+  /** 故事画布 · 首尾帧模式：本镜的首帧/尾帧描述、空背景图、两张合成图与缓存键 */
+  ffScene?: string;
+  ffFirst?: string;
+  ffLast?: string;
+  ffBg?: string;
+  ffFirstImg?: string;
+  ffLastImg?: string;
+  ffSrc?: string;
+  /** 首尾帧的动线参数（人物水平偏移与占比），逐镜可手改 */
+  ffXoff?: { from: number; to: number };
+  ffScale?: { from: number; to: number };
   /** 视频风格（场景×动作 / 舞台画布）：本镜锁定的风格 id 与中文名 */
   videoStyleId?: string;
   videoStyleName?: string;
@@ -1974,6 +1988,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [scene, setScene] = useState(String(storyLike ? '' : (nodeData?.scene ?? '')));
   /** 故事概要：用户写一小段故事，拆镜时由 story.ts 润色扩写到足够每镜长度 */
   const [synopsis, setSynopsis] = useState(String(nodeData?.synopsis ?? ''));
+  /** 故事画布 · 首尾帧模式：拆镜时按线索写出一条完整故事，每镜出首帧+尾帧两张图再走 FL2VA */
+  const [flf, setFlf] = useState(!!nodeData?.flf);
+  /** 拆镜时生成的整条故事（中文），只用于界面展示与复制 */
+  const [storyPlan, setStoryPlan] = useState<{ story: string; acts: { cn: string; placeCn: string; from: number; to: number }[] } | null>(nodeData?.storyPlan ?? null);
   const sceneInitRef = useRef(false);
   useEffect(() => {
     if (storyLike || sceneInitRef.current) return;
@@ -2370,7 +2388,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 会把池子里的近景全抬成全景（180 个场景里 123 个 hint ≥ 全景），排出来满屏远景。
     const stageSizeOpt = sceneAct && motionStyle === 'stage' ? { ignoreHint: true } : undefined;
     // 故事扩写：一段概要 → n 段逐镜故事，同 seed 可复现
-    const beats = story ? expandStory(synopsis, n, planSeed, motions.map((m) => m.size)) : [];
+    const beats = story && !flf ? expandStory(synopsis, n, planSeed, motions.map((m) => m.size)) : [];
+    // 故事画布 · 首尾帧：先立 4 幕叙事弧线，再给每镜一条「角色动线 + 运镜」，首帧/尾帧从动线反推
+    const sbPlan = (story && flf) ? planStoryboard(synopsis, n, planSeed) : null;
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, sceneDuet ? duetPickOpts : pickOpts) : [];
     // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
@@ -2410,7 +2430,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const prodPart = voice && voProdIn && !!prodRef && vo?.kind !== 'product' ? VOICE_PRODUCT_BEAT : '';
       const beatText = voice
         ? [scenePart, vo?.en || '', prodPart].filter(Boolean).join(' ')
-        : story ? (beats[i]?.text || '')
+        : story ? (sbPlan ? sbPlan.shots[i]?.beat || '' : beats[i]?.text || '')
           : stage ? (stageDuet ? stageBeatEnDuet(act, stageBeatsR[i]?.act || null, prop) : stageBeatEn(act, prop))
             : pair ? (sceneAct && sceneDuet
               ? sceneBeatDuet(
@@ -2420,26 +2440,44 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               )
               : pair.text)
               : '';
+      // 首尾帧模式的景别/运镜由故事引擎决定（它要保证首尾两帧同景别、同背景），
+      // 所以这里用它的结果覆盖运镜池给的景别，避免「故事说中景、模板写全景」打架
+      const sbShot = sbPlan?.shots[i];
+      const mUsed: Motion = !sbShot ? m : {
+        ...m,
+        text: `${sbShot.camera} (${sbShot.sizeCn === '近景' ? 'medium close' : sbShot.sizeCn === '中全景' ? 'medium wide' : 'medium'} shot)`,
+        label: sbShot.sizeCn,
+        size: sbShot.sizeCn,
+      };
       // 产品特写用产品模板；勾了随机换背景时把默认「同一间房」模板换成「灰底替换成场景」模板（手改过的模板不动）
       const tplUse = voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
         : (voice && voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE
           : tpl;
+      // 首尾帧模式用全英文模板：故事/动线/运镜都是英文句，混进旧的中文模板会把整段读成台词
+      const tplSb = (story && flf && tpl === DEFAULT_STORY_PROMPT) ? DEFAULT_STORYBOARD_PROMPT : tpl;
       const rawPrompt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, beatText)
-        : story ? fillStoryTemplate(tpl, m, beatText, scene) : fillTemplate(tpl, m, scene);
+        : story ? (sbShot ? fillStoryboardPrompt(tplSb, mUsed, sbShot) : fillStoryTemplate(tpl, mUsed, beatText, scene)) : fillTemplate(tpl, m, scene);
       const st = styles[i];
       // 双人：拆镜这一刻就把提示词转成双人版，界面里看到的＝实际提交给模型的那一段
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
       list.push({
         n: i + 1,
-        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : m.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}`,
+        label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? ' · 双人' : ''}${sbShot ? ` · ${sbShot.place.cn}·首尾帧` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
         prompt: duetOn ? applyDuet(styled) : styled,
-        motion: m.text,
-        motionLabel: m.label,
+        motion: mUsed.text,
+        motionLabel: mUsed.label,
         seed: planSeed + i,
         status: 'idle',
         person,
         story: beatText,
+        ...(voice && vo ? { voKind: vo.kind } : {}),
+        ...(sbShot
+          ? {
+            ffScene: sbShot.scene, ffFirst: sbShot.first, ffLast: sbShot.last,
+            ffXoff: sbShot.xoff, ffScale: sbShot.scale,
+          }
+          : {}),
         ...(voice && vo ? { voKind: vo.kind } : {}),
         ...(voice && voScene && vo?.kind !== 'product'
           ? { voSceneId: voScene.id, voSceneName: voScene.name, voSceneEn: voScene.en }
@@ -2462,6 +2500,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     // 同曲指纹回填：这首歌之前出过片的镜，直接接回来标绿（镜号 + 场景/动作都对得上才认）
     const filled = applySongIdx(list);
     setShots(filled);
+    // 首尾帧模式：整条故事（中文）留在节点上，关掉页面再打开还能读
+    const planSave = sbPlan ? { story: sbPlan.story, acts: sbPlan.acts.map((a) => ({ cn: a.cn, placeCn: a.placeCn, from: a.from, to: a.to })) } : null;
+    setStoryPlan(planSave);
+    if (planSave) persist({ storyPlan: planSave });
     // 场景×动作版把这次的时间种子写回节点：界面「基准种子」与实际一致，重跑也复现这一批
     if ((sceneAct || stage || voice) && planSeed !== seed0) setSeed0(planSeed);
     persist({
@@ -3207,13 +3249,71 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       // 手部一律继承参考图（不写任何道具名词），再压一句脸部锁定：
       // 舞台五条分支的模板里都留了 {hands}，旧模板里写死的 handheld mic 句也在这里换掉
+      // 故事画布 · 首尾帧：先出一张空背景（Qwen2.1-Turbo，1080P），再把同一个人
+      // 按「首帧站位/尾帧站位」合成两次 —— 同背景同人、只差位移与占比，
+      // H3 的 FL2VA 才能在两个锚点之间做平滑过渡（两帧换成不同背景会直接硬切，已实测）。
+      if (story && flf && shot.ffScene) {
+        const xo = shot.ffXoff || { from: 0, to: 0 };
+        const sc = shot.ffScale || { from: 0.56, to: 0.56 };
+        const srcKey = `${mainImage}|${shot.ffScene}|${xo.from}|${xo.to}|${sc.from}|${sc.to}|${params.width}x${params.height}`;
+        let bgPath = shot.ffBg || '';
+        let firstImg = shot.ffFirstImg || '';
+        let lastImg = shot.ffLastImg || '';
+        if (shot.ffSrc !== srcKey || !firstImg || !lastImg) {
+          firstImg = ''; lastImg = '';
+          try {
+            setNotice(`镜${shot.n} 首尾帧：正在生空背景图（1080P，约 30~60 秒）`);
+            if (!bgPath) {
+              const bg = await api.stageBackdrop({
+                prompt: shot.ffScene, negative: JUWU_NEGATIVE,
+                seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'ffbg',
+              });
+              bgPath = bg.path;
+            }
+            setNotice(`镜${shot.n} 首尾帧：背景图出来了，正在合成首帧与尾帧`);
+            const f1 = await api.stageComposite({
+              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              fgScale: sc.from, xoff: xo.from, relight: false,
+            });
+            const f2 = await api.stageComposite({
+              person: mainImage, bg: bgPath, width: params.width, height: params.height,
+              fgScale: sc.to, xoff: xo.to, relight: false,
+            });
+            firstImg = f1.path;
+            lastImg = f2.path;
+          } catch (e: any) {
+            firstImg = ''; lastImg = ''; bgPath = '';
+            setNotice(`镜${shot.n} 首尾帧没做成（${e?.message || '未知原因'}），这一镜退回单帧参考模式`);
+          }
+          list = list.map((s, i) => (i === idx
+            ? { ...s, ffBg: bgPath || undefined, ffFirstImg: firstImg || undefined, ffLastImg: lastImg || undefined, ffSrc: firstImg && lastImg ? srcKey : undefined }
+            : s));
+          setShots(list);
+          persist({ shots: list });
+        }
+        if (firstImg && lastImg) {
+          submitImage = firstImg;
+          submitImage2 = lastImg;
+          // 老镜（拆镜早于首尾帧开关）提示词里没有 Setting/Movement 段：用默认 FLF 模板按本镜文字重建；
+          // 已经带 Setting 段（拆镜时生成或用户手改过）就原样提交，不覆盖人的手改
+          if (!/Setting:\s/i.test(submitPrompt) && shot.story) {
+            submitPrompt = DEFAULT_STORYBOARD_PROMPT
+              .replace(/\{motion\}/g, shot.motion || '')
+              .replace(/\{story\}/g, shot.story);
+          }
+        }
+      }
+
       if (stage) submitPrompt = lockFace(lockHands(submitPrompt));
       // 双人：在锁脸/锁手之后统一改写（换开场句、换复数手部句、换 lockFace 那句单数机位句、抹掉「no extra people」）。
       // 拆镜时已经转过一次，这里再走一遍是给「手改过提示词 / 重跑旧镜」兜底，函数本身幂等。
       if ((stage && stageDuet) || (sceneAct && sceneDuet)) submitPrompt = applyDuet(submitPrompt);
 
+      // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
+      // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
+      const wfForShot = (story && flf && submitImage2) ? 'Minimax+H3+FLF+Pika6' : workflowId;
       const { runId } = await api.runWorkflow({
-        workflowId,
+        workflowId: wfForShot,
         image: submitImage,
         image2: submitImage2,
         audio: shotAudio,
@@ -3761,6 +3861,30 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             <textarea rows={5} value={synopsis} placeholder="例：深夜，一名旅人独自走在雨后的旧街。他在老店门前停下，推开那扇门，与多年未见的老友重逢。"
               onChange={(e) => { setSynopsis(e.target.value); persist({ synopsis: e.target.value }); }} />
           </label>
+          <label className="bot-line" style={{ alignItems: 'flex-start', gap: 8 }}
+            title="首尾帧模式：拆镜时把线索写成 4 幕的一条故事，每镜先定「角色动线（从哪个站位走到哪个站位）+ 运镜」，再据此出一张空背景，同一个人按首帧站位/尾帧站位各合成一次，两张图交给 H3 FL2VA（first_frame / last_frame）。同背景同人、只差位移与占比，两帧之间才会平滑过渡；换成两张不同背景会直接硬切（实测）。">
+            <input type="checkbox" checked={flf} onChange={(e) => {
+              const v = e.target.checked;
+              setFlf(v);
+              persist({ flf: v });
+              setNotice(v
+                ? '首尾帧已开：点「拆镜」会按 4 幕故事排每镜的动线与运镜，并生成首帧/尾帧两张图，再走 FL2VA。已排的镜不会自动变，需重新拆镜。'
+                : '首尾帧已关：回到单帧参考图 + ref2v 的老路子');
+            }} />
+            <span>
+              <b>🎞 首尾帧出片</b>（动线 + 运镜 → 首帧/尾帧两张图 → FL2VA）
+              <span className="muted tiny-text" style={{ display: 'block', marginTop: 2 }}>
+                每镜多两步：Qwen 生 1080P 空背景（约 30~60 秒）→ 同一个人按「首帧站位 / 尾帧站位」合成两次。
+                链换成 <b>Minimax+H3+FLF+Pika6</b>（fl2va 模型 + Pika LoRA + 源音频驱动口型）。
+              </span>
+            </span>
+          </label>
+          {flf && storyPlan && (
+            <div className="muted tiny-text mt4" title="整条故事按幕分段；改这里的文字不会回写到分镜，分镜请逐镜改">
+              <b>整条故事</b>（{storyPlan.acts.map((a) => `${a.cn}${a.placeCn}·${a.to - a.from}镜`).join(' → ')}）
+              <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{storyPlan.story}</div>
+            </div>
+          )}
           <div className="muted tiny-text mt4">
             {shots.length
               ? `已扩写成 ${shots.length} 镜故事；展开任意一镜可看该镜文字并单独改写`

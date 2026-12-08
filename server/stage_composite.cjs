@@ -132,7 +132,7 @@ async function cutoutWithFallback(personName, tag) {
 /**
  * 合成一帧「人物站在背景舞台」的图。
  * @returns {Promise<{path:string,url:string,cached:boolean}>}
- */async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale, relight }) {
+ */async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale, relight, xoff = 0 }) {
   if (!person || !bg) throw new Error('缺少人物图或背景图');
   if (!fs.existsSync(person)) throw new Error('人物图文件不存在');
   if (!fs.existsSync(bg)) throw new Error('背景图文件不存在');
@@ -141,11 +141,14 @@ async function cutoutWithFallback(personName, tag) {
   const H = Math.max(256, Math.round(Number(height) || 720));
   // 人物占画面高度的比例：舞台默认 0.9（演唱要看清脸）；巨物仙境给 0.7（人小、巨物大，才有压迫感）
   const SCALE = Math.min(0.95, Math.max(0.4, Number(fgScale) || 0.9));
+  // 水平偏移（占画幅宽度比例）：故事画布的首帧/尾帧用它表达「走位」，
+  // 首帧 -0.16、尾帧 +0.16 之类，同背景同人只挪位置 → 视频模型才有平滑位移可插值
+  const XOFF = Math.max(-0.5, Math.min(0.5, Number(xoff) || 0));
   // 舞台光重打光默认开（STAGE_RELIGHT=0 或请求参数可关）：
   // 改的是「人物定妆照」这一张，按人缓存一次，全片所有镜共用同一张重打光后的人像——
   // 这样光向对上了，而且全片的脸是同一张，不会一镜一个样。每镜只多一次抠图，不再多跑改图。
   const wantRelight = relight === undefined ? String(process.env.STAGE_RELIGHT || '') === '1' : !!relight;
-  const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}`;
+  const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}` + (XOFF ? `x${Math.round(XOFF * 100)}` : '');
   const outName = `stage_base_${tag}_${wantRelight ? 'v3' : 'v2'}.png`;
   const outPath = path.join(outputsDir, outName);
   const maskPath = path.join(outputsDir, `stage_base_${tag}_${wantRelight ? 'v3' : 'v2'}.mask.png`);
@@ -179,7 +182,7 @@ async function cutoutWithFallback(personName, tag) {
       path.join(__dirname, 'composite.py'),
       '--cut', cut, '--bg', bg, '--out', outPath,
       '--width', String(W), '--height', String(H),
-      '--scale', String(SCALE), '--yoff', String(yOff),
+      '--scale', String(SCALE), '--yoff', String(yOff), '--xoff', String(XOFF),
       '--mask', maskPath,
     ], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 150 * 1000 });
     done = fs.existsSync(outPath);
@@ -190,10 +193,11 @@ async function cutoutWithFallback(personName, tag) {
     console.warn('[composite] python 链失败，退回 ffmpeg：', tail);
   }
   if (!done) {
+    const xoffPx = Math.round(XOFF * W);
     const filter =
       `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}[bgd];`
       + `[1:v]scale=-1:${fgH}[fg];`
-      + `[bgd][fg]overlay=(W-w)/2:H-h+${yOff}:format=auto`;
+      + `[bgd][fg]overlay=(W-w)/2+${xoffPx}:H-h+${yOff}:format=auto`;
     execFileSync(FFMPEG, ['-y', '-i', bg, '-i', cut, '-filter_complex', filter, '-frames:v', '1', outPath], {
       stdio: ['ignore', 'ignore', 'pipe'],
       timeout: 90 * 1000,

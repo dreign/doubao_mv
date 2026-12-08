@@ -85,6 +85,11 @@ async function generateBackdrop({ prompt, negative, width, height, seed, outputs
   const encId = nodeIdOf(first, 'TextEncodeQwenImage21');
   if (encId && !briefId) put(encId, { prompt, negative_prompt: negative || '' });
   if (encId && briefId && negative) put(encId, { negative_prompt: negative });
+  // 编码节点直连 brief：工作流里那个「提示词改写」LLM 分支（#534 TextGenerate，thinking 开、2048 token）
+  // 本来就被 ComfySwitchNode 关掉了，但它的输出还挂在 on_true 上，ComfyUI 照样会整个跑一遍 ——
+  // 16G 卡上能白烧十几分钟。把编码节点的 prompt 直接指到 brief 节点，改写分支整支不再被引用，
+  // 既省掉这段等待，也不改变语义（switch=false 时送进编码器的本来就是 brief）。
+  if (encId && briefId) put(encId, { prompt: [briefId, 0] });
   // #534 TextGenerate：版本不兼容的 mtp 默认值
   const tgId = nodeIdOf(first, 'TextGenerate');
   if (tgId) put(tgId, { mtp: 'auto', max_length: 2048 });

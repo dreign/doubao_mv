@@ -192,6 +192,8 @@ async function api(req, res, url) {
         person: b.person, bg: b.bg,
         width: Number(b.width) || 1280, height: Number(b.height) || 720,
         fgScale: b.fgScale,
+        relight: b.relight,
+        xoff: b.xoff,
         outputsDir: OUTPUTS,
       });
       return ok(res, r);
