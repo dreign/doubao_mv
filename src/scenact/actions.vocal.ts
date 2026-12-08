@@ -1,7 +1,7 @@
 import type { ActionTemplate } from './meta';
 
 /** 🎙 歌手身段：为「站在台上唱」写的动作，不是舞蹈比赛动作。
- *  铁律：脚不离地、手不离麦、不做位移、不做地板动作、不转身背对镜头；
+ *  铁律：脚不离地、手在腰线以上、不做位移、不做地板动作、不转身背对镜头；
  *  一镜只做「一个微动作 + 一个表情变化」，8 秒里模型才画得住。
  *  写法沿用六段式：起势 → 蓄力 → 发力 → 顶点 → 反作用 → 收势（脸始终朝镜头）。 */
 export const ACTIONS_VOCAL: ActionTemplate[] = [
@@ -23,9 +23,9 @@ export const ACTIONS_VOCAL: ActionTemplate[] = [
   { id: 'vo-smirk', cat: 'vocal', name: '挑衅冷笑', text: '单侧嘴角上扬，下巴微抬，眼睑压低',
     en: 'starts straight-faced with the chin level and the eyes on lens; one corner of the mouth begins to pull while the eyes narrow slightly; the chin lifts a fraction and the head tilts a few degrees off axis; the smile stays on one side and never reaches the eyes fully; a shoulder rolls back and the collar shifts; holds the cold look into camera, feet planted' },
 
-  // ── 肢体 10 条：脚不离地、手不离麦，最多一只手动 ──
+  // ── 肢体 10 条：脚不离地、手在腰线以上，最多一只手动 ──
   { id: 'vo-weight', cat: 'vocal', name: '重心左右换', text: '一拍一换重心，髋部小幅摆动',
-    en: 'starts with the weight split evenly and the hands loose; the hips shift onto one leg as the beat lands and the shoulder line stays level; the weight crosses to the other leg a bar later, the knee softening on the unloaded side; the hem swings a little with each shift and her hands follow the body; stays inside the same footprint the whole time, face to camera' },
+    en: 'starts with the weight split evenly and the hands loose; the hips shift onto one leg as the beat lands and the shoulder line stays level; the weight crosses to the other leg a bar later, the knee softening on the unloaded side; the hem swings a little with each shift and her hands follow the body; she settles back onto both feet as the phrase ends; stays inside the same footprint, face to camera, feet planted' },
   { id: 'vo-finger-beat', cat: 'vocal', name: '手指打拍', text: '食指轻点身侧，跟着拍子数',
     en: 'starts with the free hand hanging at her side and the eyes on lens; the index finger lifts off the thigh and taps once on each beat, small and precise; the wrist stays still so only the finger works; the taps soften on the held note and stop; the hand settles back against the hip; eyes stay on the lens, feet planted' },
   { id: 'vo-arm-lift', cat: 'vocal', name: '单臂缓抬', text: '空手从腰侧抬到胸线，掌心向上',
@@ -41,7 +41,51 @@ export const ACTIONS_VOCAL: ActionTemplate[] = [
   { id: 'vo-lean', cat: 'vocal', name: '微微前倾', text: '上身向镜头压近一点，像对着人唱',
     en: 'starts upright with the hands loose and the weight even; the chest eases forward a short distance as the phrase opens, the hips staying back over the feet; the face comes closer to the lens and the eyes hold it; the hands stay where they are; the torso eases back on the next line; no actual step is taken, feet planted throughout' },
   { id: 'vo-toe-tap', cat: 'vocal', name: '单脚点地', text: '脚尖点地打拍，重心不挪',
-    en: 'starts with the weight on one leg and the hands loose; the free foot lifts at the toe and taps the floor once per beat, the heel staying up; the knee flexes slightly with each tap and the hem swings; the upper body stays calm and the shoulder line level; the foot sets down flat at the end of the phrase; face stays on camera the whole time' },
+    en: 'starts with the weight on one leg and the hands loose; the free foot lifts at the toe and taps the floor once per beat, the heel staying up; the knee flexes slightly with each tap and the hem swings; the upper body stays calm and the shoulder line level; the foot sets down flat at the end of the phrase; the other foot stays planted the whole time; face stays on camera' },
   { id: 'vo-tuck-hair', cat: 'vocal', name: '拢耳后碎发', text: '抬手把耳边的碎发拢到耳后',
-    en: 'starts with the head slightly tilted and the hands low; the near hand rises along the side of the face and the fingers sweep a loose strand of hair back behind the ear; the wrist stays soft and the elbow stays low, the forearm crossing no higher than the jaw; the hand settles back down to where it started; the eyes stay on the lens and the mouth keeps shaping the words' },
+    en: 'starts with the head slightly tilted and the hands low; the near hand rises along the side of the face and the fingers sweep a loose strand of hair back behind the ear; the wrist stays soft and the elbow stays low, the forearm crossing no higher than the jaw; the hand settles back down to where it started; the shoulder eases and the hair stays behind the ear; the eyes stay on the lens and the mouth keeps shaping the words, feet planted' },
+
+  // ── 表情加补 8 条：仍然只动脸、呼吸与肩线，不碰身体调度 ──
+  { id: 'vo-lip-bite', cat: 'vocal', name: '轻咬下唇', text: '下唇被齿轻轻咬住，再松开接住下一个字',
+    en: 'starts with the mouth closed and the eyes on the lens; the lower lip is drawn in and held lightly between the teeth; the jaw presses once and the chin dips a few degrees; the lip releases and the mouth opens onto the next word; a small breath escapes and the cheeks hollow slightly; the jaw settles and the eyes stay steady on camera, feet planted' },
+  { id: 'vo-brow-raise', cat: 'vocal', name: '单眉上挑', text: '一挑眉，视线不动，语气更硬',
+    en: 'starts with a level brow and the mouth still on the lyric; one brow lifts while the other stays down, the eyes never leaving the lens; the lift holds through a stressed syllable and the head tilts a fraction; the skin at the temple creases and the earring swings; the brow drops back level as the line ends; the face settles into the same frame, shoulders still, feet planted' },
+  { id: 'vo-laugh-real', cat: 'vocal', name: '真笑出声', text: '笑到眼睛弯下去，肩膀轻抖两下',
+    en: 'starts with the mouth open mid-word and the eyes bright; the laugh breaks out of the chest before the line ends, the mouth widening and the eyes creasing shut; the shoulders shake twice under the jacket and the head drops forward an inch; the hand at her side lifts with the shake and falls back; the laugh fades into a smile that stays in the lens; the feet never moving and the face square to camera' },
+  { id: 'vo-gulp', cat: 'vocal', name: '咽一口气', text: '喉咙动一下，眼神先下再回',
+    en: 'starts with the eyes lowered and the lips parted; the throat works once in a visible swallow and the chin dips; the eyes drop to the floor for a beat as the breath holds; the swallow releases and the breath comes back through the nose; the shoulder line drops with the exhale and the collar shifts; the eyes return to the lens and the mouth takes up the next lyric, feet planted' },
+  { id: 'vo-pursed', cat: 'vocal', name: '抿唇收声', text: '双唇收紧成一条线，停一拍再开口',
+    en: 'starts with the mouth shaping a wide vowel; the lips draw together into a tight line and the jaw closes; the corners of the mouth pull in and the chin broadens; the silence holds for one beat while the eyes stay on the lens; the lips part again with a small release of air; the jaw opens onto the next phrase, shoulders square, feet planted' },
+  { id: 'vo-lid-drop', cat: 'vocal', name: '垂睫低唱', text: '眼睫压低，视线落在镜头下缘',
+    en: 'starts looking straight into the lens; the upper lids drop until the lashes cut across the eyes and the gaze lands just below the lens; the head stays level, only the lids move; the shadow of the lash line falls on the cheek and deepens; the lids lift slowly back up through the brows; the eyes meet the lens again on the last syllable, feet planted' },
+  { id: 'vo-head-no', cat: 'vocal', name: '轻轻摇头', text: '左右小幅度摇一次半，像在否认一句',
+    en: 'starts facing camera with the mouth on the lyric; the head turns a few degrees to one side and comes back, then repeats a half turn the other way; the range stays small, the chin never passing the shoulder line; the neck tendons read as the head crosses centre; the hair swings at the ends of each turn and settles; the head stops square to the lens, eyes steady, feet planted' },
+  { id: 'vo-sigh-eye', cat: 'vocal', name: '叹气抬眼', text: '先垂眼叹一口气，再抬眼',
+    en: 'starts with the eyes down and the shoulders high; the breath is let out through the mouth and the shoulders drop with it; the chest deflates and the collar loosens; the eyes stay down through the exhale, then begin to lift; the lashes rise last and the gaze arrives at the lens; the head stays still as the eyes come up, feet planted the whole time' },
+
+  // ── 肢体加补 12 条：脚不位移、最多一只手动，幅度都在腰线与胸线之间 ──
+  { id: 'vo-shoulder-roll', cat: 'vocal', name: '单肩绕环', text: '一侧肩膀往后绕半圈，衣料跟着走',
+    en: 'starts with both shoulders level and the hands loose; one shoulder lifts and rolls back a half circle, the jacket seam drawing with it; the collarbone rises and the sleeve slides down the arm; the shoulder comes forward and settles into place; the fabric falls back and the neckline squares; the other side stays still, face to camera, feet planted' },
+  { id: 'vo-palm-press', cat: 'vocal', name: '掌心下压', text: '空手在身侧向下压，一拍一次',
+    en: 'starts with the free hand at hip height and the palm turned down; the palm presses down through the air once per beat, the wrist leading and the elbow barely moving; the fingers spread flat and the forearm stays below the chest; the presses shorten on the held note and stop; the hand rests against the thigh; eyes stay on the lens, feet planted' },
+  { id: 'vo-wrist-flip', cat: 'vocal', name: '手腕翻转', text: '手腕外翻，掌心朝上再收回',
+    en: 'starts with the free hand hanging and the palm inward; the wrist turns outward until the palm faces up, the fingers following loosely; the turn stops at chest height and the thumb leads; the sleeve cuff rotates with the wrist and settles; the hand turns back and lowers to the hip; the shoulder stays relaxed, face to camera, no step taken' },
+  { id: 'vo-arm-fold', cat: 'vocal', name: '抱臂再放开', text: '空手横过胸前抱一下，随即放开',
+    en: 'starts with the hands loose at her sides; the free arm crosses the chest and the hand rests against the opposite elbow; the fold tightens once with a stressed word and the shoulders square; the forearm presses the jacket flat across the body; the arm opens and the hand returns to the hip; the chest stays open, eyes on the lens, feet planted' },
+  { id: 'vo-collar-square', cat: 'vocal', name: '整理衣领', text: '两根手指把领口拉正',
+    en: 'starts with the head slightly tilted and the eyes down; two fingers find the collar edge and draw it straight across the collarbone; the fabric settles flat and the lapel lines up; the fingers smooth the seam once and let go; the hand drops back to the chest; the head lifts on the next word, face to camera, feet planted' },
+  { id: 'vo-waist-hand', cat: 'vocal', name: '手扶腰侧', text: '空手贴在腰侧，拇指抵住，随呼吸微动',
+    en: 'starts with both arms down and the weight even; the free hand comes to rest on the waist, the thumb hooked against the belt line; the fingers press once as the chest fills and ease as it empties; the elbow stays bent and close to the body; the hand slides off and hangs again; the shoulder line stays level, eyes on lens, feet planted' },
+  { id: 'vo-heel-lift', cat: 'vocal', name: '脚跟微提', text: '后脚跟抬起一点，再落下',
+    en: 'starts with both feet flat and the weight centred; one heel lifts until the weight sits on the ball of the foot, the shoe bending at the toe; the calf tightens and the hem rides up a fraction; the heel holds through the beat and lowers slowly; the sole meets the floor without a step; the upper body stays calm, face to camera' },
+  { id: 'vo-chest-open', cat: 'vocal', name: '后仰开胸', text: '上身向后打开，胸口朝向光',
+    en: 'starts upright with the shoulders rolled forward a little; the chest opens and the torso eases back over the hips, the spine lengthening; the collarbones widen and the neckline lifts toward the key light; the chin stays level so the eyes hold the lens; the ribs show through the fabric for a beat; the torso returns upright, feet never moving' },
+  { id: 'vo-nod-beat', cat: 'vocal', name: '点头打拍', text: '每个重音点一次头，幅度很小',
+    en: 'starts with the chin level and the eyes on lens; the chin dips once on each accented word, the movement no deeper than an inch; the neck stays long and the shoulders do not join in; the nods quicken on the fast line and settle on the held note; the head returns level between accents; the gaze never leaves the lens, feet planted' },
+  { id: 'vo-hands-back', cat: 'vocal', name: '背后交叠', text: '空手绕到身后交叠，肩打开',
+    en: 'starts with the hands at her sides; the free hand travels behind the back and meets the other wrist, the elbows bending softly; the shoulders draw back as the hands link and the chest opens; the jacket pulls across the back and the front falls smooth; the hands release and return to the sides; the posture stays tall, face to camera, feet planted' },
+  { id: 'vo-sleeve-pull', cat: 'vocal', name: '拉袖口', text: '把袖口往下拉一寸，露出手腕',
+    en: 'starts with the hands low and the sleeves at the wrist; the free hand catches the opposite cuff and pulls it down an inch; the fabric stretches and the wrist shows bare below the hem; the pull is held while the line lands, then released; the cuff springs back and the hand drops; the eyes stay on the lens, feet planted' },
+  { id: 'vo-finger-drum', cat: 'vocal', name: '手指连点', text: '四指在腿侧连点三下',
+    en: 'starts with the free hand relaxed against the thigh; the four fingers lift and tap down in a quick run of three; the wrist stays planted so only the fingers move; the taps slow to a single beat and stop; the hand flattens and settles; the shoulder does not lift, the eyes stay on the lens, feet planted the whole time' },
 ];
