@@ -2085,6 +2085,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
   // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
   const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
+  /** 保留原图道具（麦架 / 支架麦 / 乐器架）：素材自带独立立杆时，抠像模型会把它当背景剔掉，
+   *  勾上就改成「整图贴入」，支架一定在；代价是原图底色会带一点进画面，只适合棚拍纯色底。 */
+  const [stageKeepProps, setStageKeepProps] = useState(nodeData?.stageKeepProps === true);
   /** 背景来源：ref＝用「🎨 背景参考图」强绑定（合成首帧）；wangyue＝望月仙境三条场景线逐镜随机；
    *  juwu＝巨物仙境六条线：逐镜按时间因子把元素组件拼成一张空背景图，再把人物合成进去；
    *  fuse＝融合仙境：把两套库拆成同一套元素槽位，同一画面里跨世界观随机拼 */
@@ -3229,13 +3232,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       let submitImage = mainImage;
       let submitImage2 = extraImage;
       let submitPrompt = shot.prompt;
-      if (stage && stageMode === 'plate' && stageBgMode !== 'wangyue' && stageComposite && bgRef) {
-        const srcKey = `${mainImage}|${bgRef}`;
+      // 「背景参考图」模式下只要连了图、并且勾了合成，就无条件走像素合成——
+      // 不再要求景模式是 plate：用户连一张背景图进来就是要它当舞台，语词造景模式下
+      // 图2 只是「参考对象」，模型会自己编一个场地，等于背景图白传（实测）。
+      // 望月/巨物/融合三种有各自的背景分支，这里必须精确判 ref，不能让它们也吃这条。
+      if (stage && stageBgMode === 'ref' && stageComposite && bgRef) {
+        const srcKey = `${mainImage}|${bgRef}|kp${stageKeepProps ? 1 : 0}`;
         let base = shot.stageBase && shot.stageBaseSrc === srcKey ? shot.stageBase : '';
         if (!base) {
           try {
             const c = await api.stageComposite({
               person: mainImage, relight: stageRelight, bg: bgRef, width: params.width, height: params.height,
+              keepProps: stageKeepProps,
             });
             base = c.path;
           } catch (e: any) {
@@ -3266,7 +3274,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       }
       // 语词造景：不出空背景图、不合成，场景只写进提示词，交给 H3 自己搭。
       // 四种背景模式各有自己的场景词：ref 用通用舞台句，望月/巨物/融合用各自库里的当前镜场景句。
-      if (stage && stageMode === 'prompt') {
+      if (stage && stageMode === 'prompt' && submitImage === mainImage) {
         let sceneText = STAGE_PLAIN_SCENE;
         if (stageBgMode === 'wangyue') {
           sceneText = buildWangyueSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.wkSceneId || undefined).text;
@@ -3304,7 +3312,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             }
             setNotice(`镜${shot.n} 望月仙境：背景图出来了，正在把人物合成进「${wk.scene.cn}」`);
             const c = await api.stageComposite({
-              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
               fgScale: 0.7,
             });
             base = c.path;
@@ -3357,7 +3365,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             }
             setNotice(`镜${shot.n} 巨物仙境：背景图出来了，正在把人物合成进「${jw.scene.cn}」`);
             const c = await api.stageComposite({
-              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
               // 人小一点、巨物大一点：0.7 是「站在巨物脚下」的比例，0.9 会把人撑满画面、把巨物压回一堵墙
               fgScale: 0.7,
             });
@@ -3411,7 +3419,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             }
             setNotice(`镜${shot.n} 融合仙境：背景图出来了，正在把人物合成进「${fu.mixCn}」`);
             const c = await api.stageComposite({
-              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
+              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
               fgScale: 0.7,
             });
             base = c.path;
@@ -3467,7 +3475,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               }
               setNotice(`镜${shot.n} 场景锁景：空景出来了，正在把人物合成进「${sceneTpl?.name || '场景'}」`);
               const c = await api.stageComposite({
-                person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height,
+                person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
                 fgScale: 0.72,
               });
               base = c.path;
@@ -3527,11 +3535,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             if (mode !== 'empty') {
               setNotice(`镜${shot.n} 首尾帧：背景图出来了，正在合成首帧与尾帧`);
               const f1 = await api.stageComposite({
-                person: mainImage, bg: bgPath, width: params.width, height: params.height,
+                person: mainImage, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
                 fgScale: sc.from, xoff: xo.from, relight: false,
               });
               const f2 = await api.stageComposite({
-                person: mainImage, bg: bgPath, width: params.width, height: params.height,
+                person: mainImage, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
                 fgScale: sc.to, xoff: xo.to, relight: false,
               });
               firstImg = f1.path;
@@ -3585,7 +3593,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         width: params.width,
         height: params.height,
         patch: patchFor({ ...shot, seed }),
-        image2Twice: stage && stageMode === 'plate' && stageBgMode === 'ref' && stageBgBoost && !!extraImage,
+        image2Twice: stage && stageBgMode === 'ref' && stageBgBoost && !stageComposite && !!extraImage,
         refImageSize: stage && stageRefMax ? 'max' : undefined,
         outputName: `${(story || sceneAct || stage || voice) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
       });
@@ -4462,15 +4470,20 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   </button>
                 </div>
               )}
-              <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下生效）' : ''}`}>
-                <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode !== 'ref' || stageMode !== 'plate'}
+              <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下生效）' : '（与「🎬 背景合成」互斥：合成图里已经有场地，双注入会被模型当成重画舞台的指令）'}`}>
+                <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode !== 'ref' || stageComposite}
                   onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
                 🏟 背景强绑定（图2 双注入）
               </label>
-              <label className="bot-check" title={`勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下可调；望月/巨物模式各自走自己的合成）' : ''}`}>
-                <input type="checkbox" checked={stageComposite} disabled={stageBgMode !== 'ref' || stageMode !== 'plate'}
+              <label className="bot-check" title={`勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台。连了背景图就会生效，与「造景 / 锁景」无关（造景模式下若不合成，图2 只是参考对象）${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下可调；望月/巨物模式各自走自己的合成）' : ''}`}>
+                <input type="checkbox" checked={stageComposite} disabled={stageBgMode !== 'ref'}
                   onChange={(e) => { setStageComposite(e.target.checked); persist({ stageComposite: e.target.checked }); }} />
                 🎬 背景合成（人物贴进背景舞台再生成）
+              </label>
+              <label className="bot-check" title="勾上＝人物素材自带麦架、支架麦、乐器架时，合成不做抠像、改成整图贴入（只做左右/顶部羽化），支架不会整根消失。代价：原图底色会带一点进画面，只适合棚拍纯色底的定妆照；真实场景照请关掉。与「🎬 背景合成」同时生效">
+                <input type="checkbox" checked={stageKeepProps} disabled={stageBgMode !== 'ref' || !stageComposite}
+                  onChange={(e) => { setStageKeepProps(e.target.checked); persist({ stageKeepProps: e.target.checked }); }} />
+                🎤 保留原图道具（麦架 / 支架 / 乐器，不抠像）
               </label>
               <label className="bot-check" title="勾上＝参考图按短边 2048 处理（ref_image_size=max），人物脸和背景更保真，但每镜明显更慢；不勾＝默认 match">
                 <input type="checkbox" checked={stageRefMax}

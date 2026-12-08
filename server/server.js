@@ -194,6 +194,7 @@ async function api(req, res, url) {
         fgScale: b.fgScale,
         relight: b.relight,
         xoff: b.xoff,
+        keepProps: b.keepProps,
         outputsDir: OUTPUTS,
       });
       return ok(res, r);

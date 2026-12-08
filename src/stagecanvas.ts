@@ -16,14 +16,17 @@ import type { ActionTemplate } from './scenact/meta';
 
 export type StageProp = { id: string; name: string; en: string };
 
-/** 手部一律「继承参考图」，不做麦克风/吉他开关。
- *  原因：H3 是图像先验驱动的，文字加道具会被像素顶回来（模板里曾写死 guitar and mic stand，
- *  结果每镜凭空长出一把吉他和一个麦架）。所以不写任何道具名词，只锁「保持原样、别加东西」——
- *  素材空手就空手，素材有麦/有琴就自动保持。 */
+/** 手部与随身物件一律「继承参考图」，不做麦克风/吉他开关。
+ *  原因：H3 是图像先验驱动的，文字点名道具会被像素顶回来（模板里曾写死 guitar and mic stand，
+ *  结果空手素材也每镜凭空长出一把吉他和一个麦架）。所以不点名任何道具，只锁「整块轮廓和随身物件别动」——
+ *  素材空手就空手，素材有手持麦、有麦架、有琴就自动保住。
+ *  旧版还写了「if the hands are empty they stay empty」，模型会先判定「这人手是空的」，
+ *  连带把立在旁边的支架麦当成多余物件抹掉；这一句已删除。 */
 export const HANDS_LINE =
-  'Keep both hands exactly as they are in Reference image 1: the same position and the same gesture, '
-  + 'holding whatever they already hold and nothing else; if the hands are empty they stay empty, closed naturally. '
-  + 'Add nothing to the hands.';
+  'Keep the whole silhouette of Reference image 1 exactly as it is: the same hand position and the same gesture, '
+  + 'and keep everything that comes with the figure in its original place, height and shape — '
+  + 'anything held in the hands and anything standing next to or around the figure. '
+  + 'Add nothing new to the frame.';
 
 /** 把旧画布/旧模板里残留的麦克风句换掉（老节点数据里还带着 handheld mic 那句）。 */
 export function lockHands(tpl: string): string {
@@ -309,12 +312,14 @@ export const DEFAULT_STAGE_PROMPT =
  *  现在改成只锁人 + 锁场地，不写任何麦（麦克风交给参考图，提示词里越少提越好）。 */
 export const DEFAULT_STAGE_PROMPT_COMP =
   'Reference image 1 is this shot: keep the same singer — the same face, hair, outfit and silhouette — '
-  + 'and keep the venue exactly as it is: the arena architecture, the audience ring with light sticks, '
-  + 'the truss and the row of stage lights behind her, and the glossy stage floor. '
+  // 场地只锁「这张图里的场地」，不再点名 arena / audience ring / truss：写死具体设施后，
+  // 用户传书房、山野、任意舞台时，模型会照文字重画成竞技场，背景图等于白合成（实测）。
+  + 'and keep the venue exactly as it is in that image: its architecture, its backdrop, its floor and depth, '
+  + 'its light direction and its colour palette all unchanged. '
   + 'Do not replace, redesign or relocate the venue; never turn it into a black studio or an empty backdrop. '
-  + 'Add nothing to the frame that is not already in Reference image 1. '
+  + BAND_LINE_PLATE
   + '{hands} '
-  + 'Weight and head moving with the beat, stage haze drifting, the crowd lights twinkling. '
+  + 'Weight and head moving with the beat. '
   + '{story} '
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '
@@ -329,7 +334,7 @@ export const STAGE_DUET_SIZES = ['中景', '中全景', '中全景', '中全景'
 /** 双人版手部句：两个人各有一双手，不能再用单数口径（"keep both hands"会被读成一个人两只手）。 */
 export const DUET_HANDS_LINE =
   'Each singer keeps her own hands exactly as they are in Reference image 1: the same position, the same gesture, '
-  + 'the same object if she already holds one; empty hands stay empty and closed. Add nothing to either pair of hands.';
+  + 'and everything she already holds or stands beside stays in its place. Add nothing to either pair of hands, and nothing new to the frame.';
 
 /** 双人版收尾硬约束：并排关系、不许合体/克隆/第三人。 */
 export const DUET_FRAME_LINE =
@@ -439,7 +444,7 @@ export function applyDuet(prompt: string): string {
   // 6b) 背景合成：开场句换成双人后，模板接着的小写 "and keep the venue..." 要抬成新句子
   t = t.replace(/neither turning its back\.\s+and keep the venue/gi, 'neither turning its back. Keep the venue');
   // 6c) 模板里 {hands} 后接小写续写（"…pair of hands. hair, sleeves and hem lifting…"），并成一句
-  t = t.replace(/Add nothing to either pair of hands\.\s*(?=[a-z])/g, 'Add nothing to either pair of hands; ');
+  t = t.replace(/Add nothing to either pair of hands(?:, and nothing new to the frame)?\.\s*(?=[a-z])/g, 'Add nothing to either pair of hands; ');
   t = t.replace(/\s{2,}/g, ' ').trim();
   // 7) lockFace 追加的单数机位句也要改成双人（否则「她的脸」和「两个人」在提示词里打架）
   t = t.replace(
@@ -560,7 +565,7 @@ export const DEFAULT_SCENEACT_PROMPT_COMP =
   + 'and keep the location exactly as it is, its ground, its walls, its depth and its light all unchanged. '
   + 'Do not relocate or redesign the location, never turn it into a plain studio backdrop. '
   + 'Add nothing to the frame that is not already there: no new props, no new people. '
-  + 'Hands keep exactly the pose they already have in Reference image 1, no new gestures. '
+  + 'Keep the hands and everything they already hold exactly as in Reference image 1, no new gestures. '
   + '{story} '
   + '{motion} '
   + 'One continuous take, a single shot with no cut, the whole action staying inside this frame. '

@@ -61,7 +61,8 @@ def cover_resize(im, w, h):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--cut', required=True)
+    ap.add_argument('--cut', default='', help='已抠好的人像 RGBA；与 --whole 二选一')
+    ap.add_argument('--whole', default='', help='不抠图，整张贴入（素材自带麦架/支架/乐器时用：抠像模型会把独立立杆当背景剔掉）')
     ap.add_argument('--bg', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--width', type=int, default=720)
@@ -74,29 +75,78 @@ def main():
     ap.add_argument('--grain', type=float, default=1.5)
     ap.add_argument('--mask', default='', help='可选：把人物 alpha 存成一张灰度图，供重打光后回贴用')
     args = ap.parse_args()
+    if not args.cut and not args.whole:
+        ap.error('--cut 与 --whole 必须给一个')
 
     W, H = max(256, args.width), max(256, args.height)
     scale = min(0.95, max(0.4, args.scale))
     fg_h = int(round(H * scale))
 
-    cut = load_rgba(args.cut)
-    fg_w = max(2, int(round(cut.size[0] * fg_h / cut.size[1])))
-    # 前景比画幅还宽（双人并排、横躺主体、超宽站位）时，先按高度缩放会把人物挤出画面，
-    # 并且下面 bg_patch 的负坐标切片会直接 IndexError（之前静默退回 ffmpeg，哑光精修全丢）。
-    # 这里改成「宽度优先」：宽超画幅就等比缩到画幅的 92%（左右各留 4% 呼吸），仍底部对齐。
-    max_w = int(round(W * 0.92))
-    if fg_w > max_w:
-        fg_w = max(2, max_w)
-        fg_h = max(2, int(round(cut.size[1] * fg_w / cut.size[0])))
-    rgb, a = premul_resize(cut, fg_w, fg_h)
+    # ---- 前置：抠像人像，或整图（保留原图里与人物一起出现的立杆/支架）----
+    whole = bool(args.whole)
+    if whole:
+        src = Image.open(args.whole).convert('RGB')
+        sw, sh = src.size
+        fg_w = max(2, int(round(sw * fg_h / sh)))
+        max_w = int(round(W * 0.92))
+        if fg_w > max_w:
+            fg_w = max(2, max_w)
+            fg_h = max(2, int(round(sh * fg_w / sw)))
+        arr = np.asarray(src.resize((fg_w, fg_h), Image.LANCZOS)).astype(np.float32) / 255.0
+        # 整图模式不是「整块矩形贴上去」——那会把棚拍灰底带进画面，像一块贴纸（实测很难看）。
+        # 先做一次「纯色底键控」：拿四边环带估背景色，颜色距离远的留下（人物 + 立杆/支架都留），
+        # 距离近的按软阈值透明。环带本身不够均匀（真实场景照）时，键控不可靠，退回抠像。
+        # 环带只取上、左、右三边：底部 5% 通常有脚下阴影，样本一纳进来噪声就虚高，
+        # 纯灰底棚拍照会被误判成「真实场景」而退回抠像（实测 noise 0.19）。
+        m = max(2, int(round(min(fg_w, fg_h) * 0.05)))
+        ring = np.concatenate([
+            arr[:m].reshape(-1, 3),
+            arr[:, :m].reshape(-1, 3), arr[:, -m:].reshape(-1, 3),
+        ], axis=0)
+        bgc = np.median(ring, axis=0)
+        d = np.sqrt(((arr - bgc) ** 2).sum(axis=2))
+        # 用「标准差」而不是高分位：棚拍灰底会有轻微渐变和 JPG 噪声（标准差 0.03~0.08），
+        # 高分位会被边缘/发丝附近的像素拉高到 0.15+，导致纯色底也被判成真实场景。
+        noise = float(np.sqrt(((ring - bgc) ** 2).sum(axis=1)).std())
+        flat = noise < 0.12
+        print('whole: ring std %.3f → %s' % (noise, 'key' if flat else 'cutout'))
+        if flat:
+            t0 = max(0.04, noise * 1.8)
+            t1 = min(1.0, t0 * 2.4)
+            a = np.clip((d - t0) / max(1e-3, (t1 - t0)), 0, 1.0).astype(np.float32)
+            # 细杆保护：键控容易把支架这类「颜色接近底色的细长物」咬断，
+            # 用 1px 的膨胀把边缘补回来（MinFilter 的反向），再羽化 0.8px。
+            a_img = Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))
+            a = np.asarray(a_img).astype(np.float32) / 255.0
+            a = blur(a, 0.8)
+            a = np.clip(a, 0, 1)
+            rgb = arr
+        else:
+            # 底不纯（真实场景照）→ 键控会把墙、窗、桌面一起当主体，比整块贴还难看。
+            # 直接放弃整图，改走抠像图（有 --cut 时）。宁可丢支架，也不要贴一块照片。
+            print('whole: background not flat (noise %.3f) → fallback to cutout' % noise)
+            whole = False
+    if not whole:
+        cut = load_rgba(args.cut)
+        fg_w = max(2, int(round(cut.size[0] * fg_h / cut.size[1])))
+        # 前景比画幅还宽（双人并排、横躺主体、超宽站位）时，先按高度缩放会把人物挤出画面，
+        # 并且下面 bg_patch 的负坐标切片会直接 IndexError（之前静默退回 ffmpeg，哑光精修全丢）。
+        # 这里改成「宽度优先」：宽超画幅就等比缩到画幅的 92%（左右各留 4% 呼吸），仍底部对齐。
+        max_w = int(round(W * 0.92))
+        if fg_w > max_w:
+            fg_w = max(2, max_w)
+            fg_h = max(2, int(round(cut.size[1] * fg_w / cut.size[0])))
+        rgb, a = premul_resize(cut, fg_w, fg_h)
 
     # ---- 1. 哑光精修：腐蚀 1px（吃掉旧背景色的薄边）+ 羽化 ----
-    a_img = Image.fromarray((a * 255).astype(np.uint8))
-    a_img = a_img.filter(ImageFilter.MinFilter(3))
-    a_img = a_img.filter(ImageFilter.GaussianBlur(1.2))
-    a = np.asarray(a_img).astype(np.float32) / 255.0
-    a = np.clip((a - 0.16) / (1.0 - 0.16), 0, 1)  # 低值归零，去掉一圈浅雾
-    a = np.clip(a, 0, 1) ** 0.92
+    #    整图模式跳过：羽化已经把边缘做掉了，再腐蚀会把支架这类细杆咬断。
+    if not whole:
+        a_img = Image.fromarray((a * 255).astype(np.uint8))
+        a_img = a_img.filter(ImageFilter.MinFilter(3))
+        a_img = a_img.filter(ImageFilter.GaussianBlur(1.2))
+        a = np.asarray(a_img).astype(np.float32) / 255.0
+        a = np.clip((a - 0.16) / (1.0 - 0.16), 0, 1)  # 低值归零，去掉一圈浅雾
+        a = np.clip(a, 0, 1) ** 0.92
 
     # ---- 2. 边缘去污：blur(c*a)/blur(a) 让内侧颜色向外延，替换掉沾在边上的原背景色 ----
     r = 2
@@ -200,9 +250,12 @@ def main():
         c_cx = x0 + (cx1 + cx2) / 2.0
         c_cy = y0 + bottom - 2
         rx, ry = max(8.0, cw * 0.34), max(6.0, fg_h * 0.035)
+        # 整图模式下 alpha 铺满整框，按框宽算影会变成一条横贯画面的黑带，收窄到人物躯干尺度
+        if whole:
+            rx, ry = max(8.0, cw * 0.18), max(6.0, fg_h * 0.03)
         sh = np.exp(-(((xx - c_cx) / rx) ** 2 + ((yy - c_cy) / ry) ** 2) * 2.2)
         sh = blur(sh, max(2.0, cw * 0.02))
-        bg = bg * (1 - args.shadow * sh[..., None])
+        bg = bg * (1 - (args.shadow * (0.6 if whole else 1.0)) * sh[..., None])
 
     # ---- 5. 合成 ----
     a3 = a[..., None]

@@ -84,7 +84,7 @@ export const api = {
   }) => request<{ runId: string }>('/api/workflows/run', { method: 'POST', body: JSON.stringify(payload) }),
 
   /** 舞台画布：把人物合成进背景图，返回合成图路径（同一套素材服务端有缓存）；fgScale=人物占画面高度比例 */
-  stageComposite: (payload: { person: string; bg: string; width: number; height: number; fgScale?: number; relight?: boolean; xoff?: number }) =>
+  stageComposite: (payload: { person: string; bg: string; width: number; height: number; fgScale?: number; relight?: boolean; xoff?: number; keepProps?: boolean }) =>
     request<{ path: string; url: string; cached: boolean }>('/api/stage/composite', {
       method: 'POST', body: JSON.stringify(payload),
     }),

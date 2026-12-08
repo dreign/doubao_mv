@@ -132,7 +132,7 @@ async function cutoutWithFallback(personName, tag) {
 /**
  * 合成一帧「人物站在背景舞台」的图。
  * @returns {Promise<{path:string,url:string,cached:boolean}>}
- */async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale, relight, xoff = 0 }) {
+ */async function compositeStage({ person, bg, width, height, outputsDir, mediaBase = '/media/outputs', fgScale, relight, xoff = 0, keepProps = false }) {
   if (!person || !bg) throw new Error('缺少人物图或背景图');
   if (!fs.existsSync(person)) throw new Error('人物图文件不存在');
   if (!fs.existsSync(bg)) throw new Error('背景图文件不存在');
@@ -148,7 +148,7 @@ async function cutoutWithFallback(personName, tag) {
   // 改的是「人物定妆照」这一张，按人缓存一次，全片所有镜共用同一张重打光后的人像——
   // 这样光向对上了，而且全片的脸是同一张，不会一镜一个样。每镜只多一次抠图，不再多跑改图。
   const wantRelight = relight === undefined ? String(process.env.STAGE_RELIGHT || '') === '1' : !!relight;
-  const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}` + (XOFF ? `x${Math.round(XOFF * 100)}` : '');
+  const tag = cacheTag([person, bg], W, H) + `_${Math.round(SCALE * 100)}` + (XOFF ? `x${Math.round(XOFF * 100)}` : '') + (keepProps ? '_kp' : '');
   const outName = `stage_base_${tag}_${wantRelight ? 'v3' : 'v2'}.png`;
   const outPath = path.join(outputsDir, outName);
   const maskPath = path.join(outputsDir, `stage_base_${tag}_${wantRelight ? 'v3' : 'v2'}.mask.png`);
@@ -169,6 +169,9 @@ async function cutoutWithFallback(personName, tag) {
   const pName = `mvc_${tag}_p${path.extname(personFile) || '.png'}`;
   fs.copyFileSync(personFile, path.join(COMFY_INPUT, pName));
 
+  // 「保留原图道具」：素材是棚拍纯色底时改用「纯色底键控」整图抠（立杆/支架不会被判成背景），
+  // 非纯色底（真实场景照）键控不可靠，Python 那边会自动退回这张抠像图。
+  // 所以两条路都要先抠一次——抠图本来就在缓存里，纯色底命中后不会再用。
   const cut = await cutoutWithFallback(pName, tag);
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
@@ -178,13 +181,16 @@ async function cutoutWithFallback(personName, tag) {
   // Python 不在或脚本报错时退回 ffmpeg 的朴素 overlay，保证出图不中断。
   let done = false;
   try {
-    execFileSync(PY, [
+    const pyArgs = [
       path.join(__dirname, 'composite.py'),
-      '--cut', cut, '--bg', bg, '--out', outPath,
+      '--bg', bg, '--out', outPath,
       '--width', String(W), '--height', String(H),
       '--scale', String(SCALE), '--yoff', String(yOff), '--xoff', String(XOFF),
       '--mask', maskPath,
-    ], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 150 * 1000 });
+    ];
+    if (keepProps) pyArgs.push('--whole', personFile, '--cut', cut);
+    else pyArgs.push('--cut', cut);
+    execFileSync(PY, pyArgs, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 150 * 1000 });
     done = fs.existsSync(outPath);
   } catch (e) {
     // 带上 python 的 stderr 末行：只留 200 字会被 traceback 头占满，看不到真正的报错行
