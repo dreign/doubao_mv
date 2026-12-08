@@ -6,8 +6,8 @@
  *  - 没有故事概要，每镜由「运镜 + 一个舞台动作 + 偶尔一件道具」组成；
  *  - 人物永远是图1的脸，站在图2那座舞台上唱，身后乐队一直在演奏。
  *
- * 道具按「隔几镜才有一个」排：默认 2~3 镜一次，绝不连续两镜都有，
- * 这样观众荧光棒、舞台烟雾、冷焰火之类的元素才会成为点缀，而不是每镜都堆满。
+ * 道具与动作：勾上即**每镜都有**（早先「隔 2~3 镜才来一次」的节流已取消），
+ * 相邻两镜不撞同一件道具 / 同一个动作，一轮内不重复。
  */
 
 import { motionRand, shuffle, MOTION_MOVE, type Motion } from './motion';
@@ -129,37 +129,33 @@ export const STAGE_PROPS: StageProp[] = [
   { id: 'flag', name: '应援旗', en: 'a hand-held banner waving above the crowd, its fabric snapping in the draft' },
 ];
 
-/** 哪些镜「有」这类元素：每隔 2~3 镜落一个，其余镜留空（first 是第一次落点的下标） */
-function spacedFlags(n: number, rand: () => number, first: number): boolean[] {
-  const flags = Array.from({ length: n }, () => false);
-  let i = first;
-  while (i < n && i >= 0) {
-    flags[i] = true;
-    i += 2 + Math.floor(rand() * 2);
-  }
-  return flags;
+/** 勾选的元素在每一镜都出现（早先的间隔节流已取消） */
+function everyFlag(n: number): boolean[] {
+  return Array.from({ length: n }, () => true);
 }
 
-/** 道具间隔：2~3 镜一次，且第一件不会出现在镜1（开场先干净地立住人物） */
+/** 道具排布：每镜一件，池内洗牌轮转，相邻两镜不撞同一件 */
 export function planStageProps(n: number, seed: number): (StageProp | null)[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const rand = motionRand(seed + 9137);
-  const flags = spacedFlags(count, rand, 1 + Math.floor(rand() * 2));
-  const out: (StageProp | null)[] = Array.from({ length: count }, () => null);
+  const out: (StageProp | null)[] = [];
   let deck: StageProp[] = [];
-  let di = 0;
+  let prev = '';
   for (let i = 0; i < count; i++) {
-    if (!flags[i]) continue;
-    if (!deck.length || di >= deck.length) { deck = shuffle(STAGE_PROPS, rand); di = 0; }
-    out[i] = deck[di++];
+    if (!deck.length) {
+      deck = shuffle(STAGE_PROPS, rand);
+      if (deck.length > 1 && deck[0].id === prev) [deck[0], deck[1]] = [deck[1], deck[0]];
+    }
+    const p = deck.shift() as StageProp;
+    out.push(p);
+    prev = p.id;
   }
   return out;
 }
 
 /**
- * 舞台整片节拍：动作和道具各自「隔 2~3 镜才来一次」，两者都可以关掉（复选框不选＝这类元素全程不入镜）。
- * 两条间隔用不同盐、不同相位，所以会出现「只有动作」「只有道具」「两样都有」「都很干净」四种镜头，
- * 不会每镜都堆满元素。动作仍走舞蹈律动池，一轮内不重复、相邻两镜不撞招。
+ * 舞台整片节拍：勾上的元素**每镜都有**，两者都可以关掉（复选框不选＝这类元素全程不入镜）。
+ * 动作与道具各自走自己的池，一轮内不重复、相邻两镜不撞；关掉任一，就只留另一类。
  */
 export function planStageBeats(
   n: number,
@@ -169,10 +165,8 @@ export function planStageBeats(
   useProps = true,
 ): { act: ActionTemplate | null; prop: StageProp | null }[] {
   const count = Math.max(1, Math.floor(n) || 1);
-  const actRand = motionRand(seed + 4409);
-  const propRand = motionRand(seed + 9137);
-  const actFlags = useActs ? spacedFlags(count, actRand, 0) : Array.from({ length: count }, () => false);
-  const propFlags = useProps ? spacedFlags(count, propRand, 1 + Math.floor(propRand() * 2)) : Array.from({ length: count }, () => false);
+  const actFlags = useActs ? everyFlag(count) : Array.from({ length: count }, () => false);
+  const propFlags = useProps ? everyFlag(count) : Array.from({ length: count }, () => false);
   const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat) : [];
   const props = useProps ? planStageProps(count, seed) : Array.from({ length: count }, () => null);
   let ai = 0;

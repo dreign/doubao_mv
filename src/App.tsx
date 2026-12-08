@@ -347,7 +347,7 @@ function Canvas() {
             {presetBusy ? '载入中…' : '🎙 口播画布'}
           </button>
           <button className="btn" onClick={() => newCanvas('stage-canvas')} disabled={presetBusy}
-            title="载入舞台画布（原故事 pi 画布改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜，舞蹈动作与现场道具都隔 2~3 镜才来一次（观众荧光棒、舞台烟雾、冷焰火…）；人物开口唱、身后乐队一直在演奏。固定 pi-H3 4 步 DWD + Sage，产物前缀 stagecanvas">
+            title="载入舞台画布（原故事 pi 画布改造）：人物图 + 舞台背景图 → 每镜排演唱会运镜，舞蹈动作与现场道具勾选后每镜都有（观众荧光棒、舞台烟雾、冷焰火…）；人物开口唱、身后乐队一直在演奏。固定 pi-H3 4 步 DWD + Sage，产物前缀 stagecanvas">
             {presetBusy ? '载入中…' : '🎤 舞台画布'}
           </button>
           <button className="btn" onClick={() => fitView({ padding: 0.15, duration: 500 })}>适应画布</button>

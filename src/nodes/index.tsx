@@ -53,6 +53,15 @@ import {
   lockFace, lockHands, type StageProp,
 } from '../stagecanvas';
 
+/** 关掉背景大屏时，「LED 大屏」这件现场道具会把屏幕又塞回画面：
+ *  这一镜改抽池里另一件，而不是把道具留空（每镜都有道具的规则才成立）。 */
+const STAGE_PROPS_NO_SCREEN = STAGE_PROPS.filter((p) => p.id !== 'led-wall');
+function swapNoScreen<T extends { prop?: StageProp | null }>(b: T, i: number, screen: boolean): T {
+  if (screen || b.prop?.id !== 'led-wall') return b;
+  const pool = STAGE_PROPS_NO_SCREEN;
+  return { ...b, prop: pool.length ? pool[(i * 7 + 3) % pool.length] : null };
+}
+
 const SECTION_COLOR: Record<string, string> = {
   intro: '#94a3b8', verse: '#60a5fa', prechorus: '#a78bfa',
   chorus: '#f472b6', bridge: '#fbbf24', outro: '#34d399',
@@ -2449,11 +2458,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       : null;
     // 场景×动作：n 镜排 n 对模板，用上面的时间种子；传 rerollSeed 用于「重抽」换一套组合
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, sceneDuet ? duetPickOpts : pickOpts) : [];
-    // 舞台画布：动作与道具都「隔 2~3 镜才来一次」，其余镜只有主唱在唱
-    // 关掉背景大屏后，「LED 大屏」这件现场道具会把屏幕又塞回画面，直接在本镜把它排掉
-    const noScreenProp = <T extends { prop?: StageProp | null }>(b: T): T =>
-      (!stageScreen && b.prop?.id === 'led-wall' ? { ...b, prop: null } : b);
-    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn).map(noScreenProp) : [];
+    // 舞台画布：动作与道具勾上即每镜都有，相邻两镜不撞
+    // 关掉背景大屏后，「LED 大屏」这件现场道具会把屏幕又塞回画面：这一镜改抽其它道具，别把这一镜的道具留空
+    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn).map((b, i) => swapNoScreen(b, i, stageScreen)) : [];
     // 双人：右边那位单独排一套动作（换一根盐），两人同一镜不会撞同一个招
     const stageBeatsR = stage && stageDuet
       ? planStageBeats(n, (planSeed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, stageActsOn, false)
@@ -2880,7 +2887,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0) => {
     if (!stage || !shots.length) return;
     const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn)
-      .map((b) => (!stageScreen && b.prop?.id === 'led-wall' ? { ...b, prop: null } : b));
+      .map((b, i) => swapNoScreen(b, i, stageScreen));
     // 双人：右边那位另排一套动作，两人同镜不撞招
     const planR = stageDuet
       ? planStageBeats(shots.length, (seed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, false)
@@ -3707,7 +3714,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       <div className="muted tiny-text" style={{ marginBottom: 6 }}>
         {voice ? `口播镜头：参考图里的人对着镜头说话 —— 勾「随机换背景」就只留人、每镜换一个场景；镜头类型可单选（中景半身 / 全景全身 / 产品特写 / 随机三档轮换）→ 逐镜跑（Pika6 6步 音频驱动口型）`
-          : stage ? `人物（图1）+ 舞台背景（图2）→ 每镜排演唱会运镜，舞蹈动作与现场道具勾选后隔 2~3 镜随机入境 → 逐镜生成（${stageChain(workflowId).short}）`
+          : stage ? `人物（图1）+ 舞台背景（图2）→ 每镜排演唱会运镜，舞蹈动作与现场道具勾选后每镜随机入境 → 逐镜生成（${stageChain(workflowId).short}）`
           : sceneAct ? `${SCENE_TEMPLATES.length} 个背景场景（${SCENE_CATEGORIES.length} 类）× ${ACTION_TEMPLATES.length} 个有脸动作（${ACTION_CATEGORIES.length} 类）随机配对，可只在一类里随机 → 人物照参考图的脸演（Pika6 6步）`
           : story ? `写一段故事概要 → 拆镜时自动润色改写到每一镜 → 逐镜生成（${workflowId.includes('piH3') ? 'pi-H3 2步 DWD + Sage' : 'Pika6 6步'}）`
           : duo ? '两位人物交替出镜：逐镜指定图1/图2，按 MP3 时长拆镜，逐镜跑 '
@@ -4101,7 +4108,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             {sceneAct && <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>}
             {stage ? <span>动作 歌手身段+舞蹈 {countActions('vocal') + countActions('dance')}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}
             {stage && <span>道具 {STAGE_PROPS.length}</span>}
-            {stage && <span className="bot-stat-hi">动作 / 道具均隔 2~3 镜一次</span>}
+            {stage && <span className="bot-stat-hi">动作 / 道具勾上即每镜都有</span>}
             {sceneAct && <span>组合 {SCENE_ACTION_COMBOS}</span>}
             {shots.length > 0 && <span className="bot-stat-hi">已排 {shots.length} 镜</span>}
           </div>
@@ -4274,8 +4281,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 {stageVocal !== 'solo' ? ' 近景会裁掉一个人，所以景别池自动切到中全景为主。' : ''}
               </div>
               {styleSection}
-              <div className="lib-head mt8">🎲 随机入境（勾上才随机出现，都隔 2~3 镜一次）</div>
-              <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一个舞台动作；不勾＝全程只有演唱律动，不排动作">
+              <div className="lib-head mt8">🎲 动作与道具（勾上即每镜都随机抽一件）</div>
+              <label className="bot-check" title="勾上＝每一镜都随机排一个舞台动作；不勾＝全程只有演唱律动，不排动作">
                 <input type="checkbox" checked={stageActsOn}
                   onChange={(e) => {
                     const v = e.target.checked;
@@ -4311,7 +4318,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   🌐 两类混抽 {countActions('vocal') + countActions('dance')}
                 </button>
               </div>
-              <label className="bot-check" title="勾上＝整片里每 2~3 镜随机来一件现场道具（荧光棒、舞台烟雾、冷焰火…）；不勾＝全程干净舞台">
+              <label className="bot-check" title="勾上＝每一镜都随机来一件现场道具（荧光棒、舞台烟雾、冷焰火…）；不勾＝全程干净舞台">
                 <input type="checkbox" checked={stagePropsOn}
                   onChange={(e) => {
                     const v = e.target.checked;
@@ -4413,8 +4420,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 <b>跳切已摘掉</b>（整片本来就每 8 秒一硬切，镜内再切一次等于 4 秒一刀，模型也做不到真切点）；
                 <b>荷兰倾斜</b>降为低频（约 1/8 镜次），只在前半段斜、末拍回正，不再整镜斜着端。
                 这两条都会自动改写模板里「单镜不切」「不要倾斜」的约束，不用手改提示词。
-                <b>舞台动作</b>和<b>现场道具</b>要在上面的复选框里勾上才会<b>随机入境</b>，
-                而且是<b>隔 2~3 镜才来一次</b>，不是每镜都有——大部分镜只有主唱在唱。
+                <b>舞台动作</b>和<b>现场道具</b>勾上就<b>每镜都有</b>，
+                相邻两镜不撞同一件；不勾就整片干净，只有主唱在唱。
                 动作默认只用<b>歌手身段</b>（{countActions('vocal')} 条微动作：闭眼收声、抬眼直视、重心左右换、手指打拍…），
                 脚不离地、手始终在腰线以上、不做位移；想要副歌爆点可以切到<b>舞蹈律动</b>，或两类混抽。
                 人物始终是图1那张脸；{stageMode === 'prompt'
@@ -4479,7 +4486,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               ))}
               {stage && (
                 <>
-                  <div className="lib-head mt8">🎪 现场道具 {STAGE_PROPS.length} 件 · 隔 2~3 镜才来一件</div>
+                  <div className="lib-head mt8">🎪 现场道具 {STAGE_PROPS.length} 件 · 勾上即每镜一件</div>
                   <div className="lib-list">
                     {STAGE_PROPS.map((p, i) => (
                       <button key={p.id} className="bot-chip" title={p.en}
@@ -4648,7 +4655,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                       {!!s.propName && (
                         <>
                           <span className="muted tiny-text">道具</span>
-                          <button className="bot-chip on" title="现场道具：隔 2~3 镜才来一件，不会每镜都有" style={{ cursor: 'default' }}>{s.propName}</button>
+                          <button className="bot-chip on" title="现场道具：勾上即每镜一件，相邻不重复" style={{ cursor: 'default' }}>{s.propName}</button>
                         </>
                       )}
                       {!!s.actionName && (
