@@ -59,7 +59,9 @@ async function cutout(personName, tag, model = REMBG_MODELS[0]) {
     throw err;
   }
   const promptId = sub.prompt_id;
-  const deadline = Date.now() + 180 * 1000;
+  // 1080x1920 的大图 + BEN2 发丝级模型实测能跑到 170s 以上，180s 会卡在“刚好超时”这条线上反复失败；
+  // 抠像结果按人物图哈希落盘（见 compositeStage），正常只会掏一次，放宽到 420s 更划算。
+  const deadline = Date.now() + 420 * 1000;
   while (Date.now() < deadline) {
     await sleep(1500);
     let hist = {};
@@ -166,13 +168,28 @@ async function cutoutWithFallback(personName, tag) {
 
   fs.mkdirSync(outputsDir, { recursive: true });
   fs.mkdirSync(COMFY_INPUT, { recursive: true });
-  const pName = `mvc_${tag}_p${path.extname(personFile) || '.png'}`;
-  fs.copyFileSync(personFile, path.join(COMFY_INPUT, pName));
+  // 抠像只跟「人物图本身」有关，与画幅/占比/偏移无关：以前这里用的是合成 tag（含 W/H/scale/kp），
+  // 结果切一次 720P→1080P 就把抠像缓存全废掉，重抠一张大图直接顶到 180s 超时（实测）。
+  // 现在输入名与抠像产物都只按人物图哈希命名，全片所有画幅共用一张抠像图。
+  const pst = fs.statSync(personFile);
+  const ptag = crypto.createHash('sha1')
+    .update(`${path.basename(personFile)}:${pst.size}:${Math.round(pst.mtimeMs)}`)
+    .digest('hex').slice(0, 10);
+  const pName = `mvc_p_${ptag}${path.extname(personFile) || '.png'}`;
+  if (!fs.existsSync(path.join(COMFY_INPUT, pName))) {
+    fs.copyFileSync(personFile, path.join(COMFY_INPUT, pName));
+  }
 
   // 「保留原图道具」：素材是棚拍纯色底时改用「纯色底键控」整图抠（立杆/支架不会被判成背景），
   // 非纯色底（真实场景照）键控不可靠，Python 那边会自动退回这张抠像图。
-  // 所以两条路都要先抠一次——抠图本来就在缓存里，纯色底命中后不会再用。
-  const cut = await cutoutWithFallback(pName, tag);
+  // 所以两条路都要先抠一次——抠像命中缓存时不会再跑模型。
+  const cutCache = path.join(outputsDir, `cut_${ptag}.png`);
+  let cut = cutCache;
+  if (!fs.existsSync(cutCache)) {
+    const c = await cutoutWithFallback(pName, ptag);
+    if (!fs.existsSync(c)) throw new Error('抠图产物找不到：' + c);
+    fs.copyFileSync(c, cutCache);
+  }
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
   const fgH = Math.round(H * SCALE);
