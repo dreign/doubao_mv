@@ -31,11 +31,41 @@ const HOSTPORT = BASE.replace(/^https?:\/\//, '');
 const COMFY = (process.env.COMFY_URL || 'http://127.0.0.1:8188').replace(/\/+$/, '');
 const SELF = (process.env.MV_SELF_URL || 'http://127.0.0.1:8788').replace(/\/+$/, '');
 
+// 引擎档位：serve 的 checkpoint / LoRA / 采样器 / 步数是启动时固定的，请求改不了，
+// 所以「跑哪一档」只能靠这里决定。两档实测（736×1280 / 192 帧 / 同 prompt 同 seed）：
+//   pika6  = pika_h3_flex_fl2va 1.0 + lcm + 6 步 pika sigmas → 290.8s，皮肤纹理、发丝、布料褶皱都清楚
+//   turbo4 = lightx2v_turbo_4step 0.1 + 4 步            → 311.9~382.8s，结构对但脸糊、材质发软
+// 慢的那个反而更糊，所以默认走 pika6；要快跑可以用 TELA_PROFILE=turbo4 切回去。
+const PROFILES = {
+  pika6: {
+    checkpoint: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
+    lora: 'pika_h3_flex_fl2va_v1_bf16.safetensors:1.0',
+    sampler: 'lcm',
+    knots: '1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0',
+    steps: 6,
+    note: 'pika flex 6 步（对齐 ComfyUI 的 Pika6 工作流）',
+  },
+  turbo4: {
+    checkpoint: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
+    lora: 'minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors:1.0:branch',
+    sampler: 'lcm',
+    knots: '',
+    steps: 4,
+    note: 'lightx2v 4 步 turbo（快，细节弱）',
+  },
+};
+const PROFILE_NAME = (process.env.TELA_PROFILE || 'pika6').toLowerCase() in PROFILES
+  ? (process.env.TELA_PROFILE || 'pika6').toLowerCase() : 'pika6';
+const PROFILE = PROFILES[PROFILE_NAME];
+
 // 本机实测：480p/12gb 峰值 2.8GB，768p/12gb 峰值 13.6GB
 const DEFAULTS = {
-  checkpoint: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
-  lora: 'minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors:1.0:branch',
-  steps: 4,
+  checkpoint: PROFILE.checkpoint,
+  lora: PROFILE.lora,
+  sampler: PROFILE.sampler,
+  knots: PROFILE.knots,
+  steps: PROFILE.steps,
+  profile: PROFILE_NAME,
   vram: '12gb',
   ram: '24gb',
   needMb: { hi: 13600, lo: 3000 },
@@ -182,7 +212,10 @@ function ensureServe(onStage = () => {}) {
       'serve',
       '--checkpoint', DEFAULTS.checkpoint,
       '--quant', 'dit=int8',
+      '--quant', 'vae-video-dec=int8',
       '--lora', DEFAULTS.lora,
+      '--sampler', DEFAULTS.sampler,
+      ...(DEFAULTS.knots ? ['--knots', DEFAULTS.knots] : []),
       '--vram-budget', DEFAULTS.vram,
       '--ram-budget', DEFAULTS.ram,
       '--spill-dir', SPILL,
@@ -268,6 +301,10 @@ function status() {
 
 async function statusAsync() {
   const st = status();
+  st.profile = DEFAULTS.profile;
+  st.profileNote = PROFILE.note;
+  st.steps = DEFAULTS.steps;
+  st.lora = DEFAULTS.lora;
   const h = await healthOnce();
   if (h) st.serve = { up: true, version: h.version || null, gpu: h.gpu || null, vram: h.vram || null, queue: h.queue ?? h.queued ?? null };
   else st.serve = { up: false };
@@ -434,5 +471,6 @@ async function renderShot(opts = {}, hooks = {}) {
 
 module.exports = {
   status, statusAsync, version, renderShot, align32, snapFrames, framesToSeconds, dataUri, cutAudioSegment, meanVolumeDb,
+  PROFILES, PROFILE_NAME,
   runStore, ensureServe, ensureVram, freeComfy, freeTela, healthOnce, DEFAULTS, TELA_BIN, BASE,
 };
