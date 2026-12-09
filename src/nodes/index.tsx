@@ -2092,6 +2092,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   // 背景强绑定：图2 重复注入（免费）+ 参考图保真档（更慢），解决「背景图好像没用」
   const [stageBgBoost, setStageBgBoost] = useState(nodeData?.stageBgBoost !== false);
   const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
+  /** 出片后端：tela（本机 serve：Minimax H3 FL2VA + 4 步 turbo LoRA，画质实、参考图可用，但吃不了外部音频、口型不跟原曲）
+   *  ／ h3（ComfyUI 工作流：支持音频驱动口型与首尾帧，画质偏软）。默认 tela。 */
+  const [videoBackend, setVideoBackend] = useState<'tela' | 'h3'>(
+    nodeData?.videoBackend === 'h3' ? 'h3' : 'tela',
+  );
   // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
   const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
   /** 保留原图道具（麦架 / 支架麦 / 乐器架）：素材自带独立立杆时，抠像模型会把它当背景剔掉，
@@ -3613,6 +3618,45 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 拆镜时已经转过一次，这里再走一遍是给「手改过提示词 / 重跑旧镜」兜底，函数本身幂等。
       submitPrompt = vocalize(stageSetOf(submitPrompt));
 
+      // ── tela 出片：不走 ComfyUI，走本机 serve（Minimax H3 FL2VA + 4 步 turbo）。
+      // 参考图内联（data URI）提交，帧数按本镜秒数换算再对齐 17k+5 网格（8 秒＝192 帧正好在网格上）。
+      // 代价：tela 的 audio 只接受 forced/generate/none，喂不进原曲 → 口型不跟歌。
+      if (videoBackend === 'tela') {
+        const fps = 24;
+        const wantFrames = Math.max(73, Math.round((Number(shot.seconds) || 5) * fps));
+        const outName = `${(story || sceneAct || stage || voice) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`;
+        const { runId, frames: fr } = await api.telaRender({
+          prompt: submitPrompt,
+          image: submitImage || null,
+          image2: submitImage2 || null,
+          width: params.width, height: params.height, frames: wantFrames, fps, seed,
+          name: outName,
+        });
+        setOne(idx, { runId });
+        persist({ shots: list });
+        const deadline = Date.now() + 45 * 60 * 1000;
+        for (let k = 0; k < 3000; k++) {
+          if (cancelRef.current) throw new Error(STOP);
+          if (Date.now() > deadline) throw new Error(`镜${shot.n} tela 超过 45 分钟没跑完（${fr} 帧）`);
+          await sleep(2000);
+          let r: Awaited<ReturnType<typeof api.telaRun>>;
+          try { r = await api.telaRun(runId); } catch { continue; }
+          if (r.status === 'running') { setOne(idx, { progress: r.progress || 0 }); continue; }
+          if (r.status === 'error') throw new Error(r.error || `镜${shot.n} tela 生成失败`);
+          const out = r.result;
+          if (!out?.url) throw new Error(`镜${shot.n} 没有拿到视频输出`);
+          const name = decodeURIComponent((out.url.split('/').pop() || outName));
+          setOne(idx, {
+            status: 'done', progress: 1, tries: 0, error: undefined, seed,
+            url: out.url, name, elapsed: out.elapsed, runId,
+          });
+          persist({ shots: list });
+          rememberShot(list[idx], { url: out.url, name });
+          return;
+        }
+        throw new Error(`镜${shot.n} tela 轮询超时（${fr} 帧）`);
+      }
+
       // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
       // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
       const wfForShot = (story && submitImage2) ? 'Minimax+H3+FLF+Pika6' : workflowId;
@@ -4235,6 +4279,25 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               {shots.length ? ` · 整片 ${shots.length} 镜 ≈ ${fmtSec(shots.length * perShotSec)}` : ''}
             </div>
           )}
+          <div className="lib-head mt8">🎞 出片引擎</div>
+          <div className="lib-chips">
+            <button className={`bot-chip${videoBackend === 'tela' ? ' on' : ''}`} disabled={busy}
+              title="tela（本机 serve，Minimax H3 FL2VA + 4 步 turbo LoRA）：画质更实、皮肤布料细节清楚，参考图照抄；代价是不吃外部音频，口型不跟原曲，镜头时长按 17k+5 帧网格"
+              onClick={() => { setVideoBackend('tela'); persist({ videoBackend: 'tela' }); }}>
+              ⚡ tela（画质实）
+            </button>
+            <button className={`bot-chip${videoBackend === 'h3' ? ' on' : ''}`} disabled={busy}
+              title="ComfyUI 里的 H3 工作流：能音频驱动口型、能首尾帧，画质偏软（出片虚多半就是这条链）"
+              onClick={() => { setVideoBackend('h3'); persist({ videoBackend: 'h3' }); }}>
+              🎛 H3 工作流（口型）
+            </button>
+          </div>
+          <div className="muted tiny-text mt4">
+            {videoBackend === 'tela'
+              ? <>当前＝tela：参考图内联提交，每镜按秒数换算帧数（8 秒＝192 帧，正好在网格上）；720P 5 秒实测约 4 分钟、8 秒约 6~7 分钟。tela 与 ComfyUI 抢显存，开跑前会先让 ComfyUI 卸模型。<b>tela 不吃音频、也没有首尾帧端口</b>：口型不跟原曲，故事画布的两帧会退化成两张参考图。</>
+              : <>当前＝H3 工作流：走 ComfyUI，支持音频驱动口型与首尾帧，画质偏软。</>}
+          </div>
+
           <div className="bot-stat" style={{ marginTop: 8 }}>
             {sceneAct && <span>场景 {SCENE_TEMPLATES.length}（{SCENE_CATEGORIES.length} 类）</span>}
             {stage ? <span>身段 {countActions('vocal')} · 表情 {countActions('face')} · 舞蹈 {countActions('dance')}</span> : <span>动作 {ACTION_TEMPLATES.length}（{ACTION_CATEGORIES.length} 类）</span>}

@@ -19,6 +19,7 @@ const { relightComposite } = require_('./relight.cjs');
 const { generateBackdrop } = require_('./backdrop.cjs');
 const { probeMedia } = require_('./bins.cjs');
 const { createSongIndex } = require_('./songindex.cjs');
+const tela = require_('./tela.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -35,6 +36,8 @@ const PY = process.env.PYTHON_BIN || 'python';
 for (const d of [WORKSPACE, ASSETS, JOBS, OUTPUTS, WORKFLOW_RUNS]) fs.mkdirSync(d, { recursive: true });
 
 const wfRuns = wfLib.createRunStore(WORKFLOW_RUNS);
+const TELA_RUNS = path.join(WORKSPACE, 'tela_runs');
+const telaStore = tela.runStore(TELA_RUNS);
 /** 同曲出片索引：按音频内容指纹记住「哪首歌的第几镜已经出过片」 */
 const songIdx = createSongIndex(path.join(WORKSPACE, 'song_shots.json'));
 let wfScanCache = { at: 0, data: null };
@@ -296,6 +299,79 @@ async function api(req, res, url) {
       if (!w) return fail(res, '工作流不存在', 404);
       return ok(res, w);
     }
+  }
+
+  // ── tela 引擎（本机 serve，OpenAI 兼容；替代 ComfyUI 出片）──
+  if (p === '/api/tela/status' && req.method === 'GET') {
+    try { return ok(res, await tela.statusAsync()); } catch (e) { return fail(res, e.message); }
+  }
+
+  // 确保 serve 在跑（常驻，首载几十秒）。前端进画布时点一次即可。
+  if (p === '/api/tela/ensure' && req.method === 'POST') {
+    try {
+      const h = await tela.ensureServe();
+      return ok(res, { up: true, health: h, status: await tela.statusAsync() });
+    } catch (e) { return fail(res, e.message); }
+  }
+
+  // 让 ComfyUI 交还显存：tela 与 ComfyUI 不能同时占卡
+  if (p === '/api/tela/free-comfy' && req.method === 'POST') {
+    try {
+      const freed = await tela.freeComfy();
+      return ok(res, { freed, ...(await tela.statusAsync()) });
+    } catch (e) { return fail(res, `ComfyUI 未运行或无法释放：${e.message}`); }
+  }
+
+  // 让 tela 自己回收显存（POST /free）。注意回收后下一镜要重新加载权重。
+  if (p === '/api/tela/free' && req.method === 'POST') {
+    try {
+      const freed = await tela.freeTela();
+      return ok(res, { freed, ...(await tela.statusAsync()) });
+    } catch (e) { return fail(res, e.message); }
+  }
+
+  // 跑一镜（后台执行，立即返回 runId；前端轮询 /api/tela/run/:id）
+  if (p === '/api/tela/render' && req.method === 'POST') {
+    const b = await readBody(req);
+    const width = tela.align32(b.width, 864);
+    const height = tela.align32(b.height, 480);
+    const frames = tela.snapFrames(b.frames);
+    const name = safeName(b.name || `tela_${Date.now()}`);
+    const run = telaStore.create({
+      engine: 'tela', stage: '准备', progress: 0.02,
+      spec: { width, height, frames, mode: b.mode || 'auto', seed: b.seed ?? 42 },
+    });
+    const jobDir = b.jobDir ? path.join(JOBS, safeName(b.jobDir)) : null;
+    if (jobDir) fs.mkdirSync(path.join(jobDir, 'shots'), { recursive: true });
+    tela.renderShot({
+      prompt: b.prompt, image: b.image, image2: b.image2,
+      width, height, frames, fps: Number(b.fps) || 24,
+      seed: b.seed, audio: b.audio || 'none',
+      outDir: OUTPUTS, name,
+    }, {
+      onStage: ({ stage, progress }) => telaStore.update(run.id, {
+        stage, progress: Number(progress) || 0.1, log: stage,
+      }),
+    }).then((r) => {
+      if (jobDir) {
+        try { fs.copyFileSync(r.file, path.join(jobDir, 'shots', `${name}.mp4`)); } catch { /* 落份失败不影响主结果 */ }
+      }
+      telaStore.update(run.id, {
+        status: 'done', stage: '完成', progress: 1,
+        result: {
+          file: r.file, url: `/media/outputs/${encodeURIComponent(path.basename(r.file))}`,
+          frames: r.frames, seconds: r.seconds, width: r.width, height: r.height,
+          elapsed: r.elapsed, jobId: r.jobId,
+        },
+      });
+    }).catch((e) => telaStore.update(run.id, { status: 'error', stage: '失败', error: String(e.message || e) }));
+    return ok(res, { runId: run.id, width, height, frames });
+  }
+
+  if (p.startsWith('/api/tela/run/') && req.method === 'GET') {
+    const id = decodeURIComponent(p.slice('/api/tela/run/'.length));
+    const st = telaStore.read(id);
+    return st ? ok(res, st) : fail(res, '运行记录不存在', 404);
   }
 
   if (p === '/api/presets' && req.method === 'GET') {

@@ -138,6 +138,30 @@ export const api = {
   clearSongShots: (audio: string) =>
     request<{ songKey: string; removed: number }>(`/api/song-shots?song=${encodeURIComponent(audio)}`, { method: 'DELETE' }),
 
+  // ---- tela 引擎（本机 serve：Minimax H3 FL2VA + 4 步 turbo，OpenAI 兼容 /v1/videos）----
+  /** 出片后端状态：serve 是否在跑、GPU/显存/队列 */
+  telaStatus: () => request<any>('/api/tela/status'),
+  /** 确保 tela serve 常驻（首载几十秒） */
+  telaEnsure: () => request<{ up: boolean; status: any }>('/api/tela/ensure', { method: 'POST' }),
+  /** 让 ComfyUI 交还显存（tela 与 ComfyUI 不能同时占卡） */
+  telaFreeComfy: () => request<any>('/api/tela/free-comfy', { method: 'POST' }),
+  /** tela 自己回收显存（之后下一镜要重新加载权重） */
+  telaFree: () => request<any>('/api/tela/free', { method: 'POST' }),
+  /** 跑一镜：立即返回 runId，前端轮询 telaRun。frames 必须落在 17k+5 网格（服务端会 snap） */
+  telaRender: (payload: {
+    prompt: string; image?: string | null; image2?: string | null;
+    width?: number; height?: number; frames?: number; fps?: number; seed?: number;
+    /** 块名：给了就会把成片另存一份 workspace/jobs/<jobDir>/shots/<name>.mp4 */
+    jobDir?: string; name?: string;
+  }) => request<{ runId: string; width: number; height: number; frames: number }>(
+    '/api/tela/render', { method: 'POST', body: JSON.stringify(payload) }),
+
+  telaRun: (id: string) => request<{
+    id: string; status: 'running' | 'done' | 'error'; stage?: string; progress?: number;
+    spec?: any; error?: string;
+    result?: { file: string; url: string; frames: number; seconds: number; width: number; height: number; elapsed: number; jobId: string };
+  }>(`/api/tela/run/${encodeURIComponent(id)}`),
+
   /** 拼接成片：多段镜头 concat + 铺原曲起点 + 可选片名/淡入淡出 */
   stitch: (payload: {
     clips: string[]; audio: string; start: string | number;
