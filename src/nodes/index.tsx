@@ -1820,6 +1820,17 @@ function parseClock(t: string | number): number {
   return Math.max(0, parts.reduce((a, n) => a * 60 + n, 0));
 }
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+/** 秒数 → 人话时长：47s / 3m12s / 1h52m。分镜耗时的统一写法 */
+const fmtDur = (sec: number) => {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (m < 60) return r ? `${m}m${String(r).padStart(2, '0')}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  return mm ? `${h}h${String(mm).padStart(2, '0')}m` : `${h}h`;
+};
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 
@@ -1890,6 +1901,8 @@ type BotShot = {
   url?: string;
   name?: string;
   elapsed?: number;
+  /** 本镜提交时刻（Date.now()）。界面用它算「这一镜已经在跑多久」，刷新页面后为空就不显示实时计时 */
+  startedAt?: number;
   runId?: string;
   error?: string;
   /** 这一镜已经尝试过的次数（含首跑）：>0 说明在自动重试，重试时顺手换个种子 */
@@ -2425,6 +2438,22 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const total = useSec.trim() && Number.isFinite(useNum) && useNum > 0
     ? Math.min(remainAll, Math.round(useNum)) : remainAll;
   const doneCount = shots.filter((s) => s.status === 'done').length;
+
+  // 分镜耗时统计：H3 与 tela 都会把单镜实际耗时回填到 shot.elapsed（秒）
+  const timedShots = shots.filter((s) => s.status === 'done' && Number(s.elapsed) > 0);
+  const elapsedSum = timedShots.reduce((a, s) => a + Number(s.elapsed || 0), 0);
+  const elapsedAvg = timedShots.length ? elapsedSum / timedShots.length : 0;
+  const runningShot = shots.find((s) => s.status === 'running');
+  const leftCount = shots.filter((s) => s.status !== 'done').length;
+  const etaSec = elapsedAvg > 0 ? elapsedAvg * leftCount : 0;
+  const anyRunning = shots.some((s) => s.status === 'running');
+  // 每秒钟重绘一次，让「这一镜已经跑了多久」的计时真的在走（不跑的时候不占定时器）
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!anyRunning && !busy) return;
+    const t = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [anyRunning, busy]);
 
   /** 把画布上当前素材快照进一镜，实现「素材和分镜自动绑定」。
    *  拆镜时写入：每张图/每段音频各自记住自己那一版，之后换上游素材也不会改掉已拆的镜，
@@ -3252,7 +3281,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       if (!r || r.status === 'error') return 'lost';
       // 服务端重启后残留的 running 状态：超过 45 分钟视为失效，直接重跑
       if (r.status === 'running' && r.createdAt && Date.now() - r.createdAt > 45 * 60 * 1000) return 'lost';
-      setOne(idx, { status: 'running', progress: r.progress || 0, error: undefined });
+      setOne(idx, { status: 'running', progress: r.progress || 0, error: undefined, startedAt: Date.now() });
       // 轮询偶尔读不到（8787 正在重启）不代表任务失败：连续 3 次失败才判失效
       let miss = 0;
       const deadline = Date.now() + 30 * 60 * 1000;
@@ -3289,6 +3318,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const seed = shot.seed + tries * 101;
       setOne(idx, {
         status: 'running', progress: 0, error: undefined, url: undefined, name: undefined, runId: undefined,
+        startedAt: Date.now(),
       });
       persist({ shots: list });
 
@@ -4839,6 +4869,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               {s.status === 'running' && (
                 <>
                   <div className="bot-bar"><i style={{ width: `${Math.round((s.progress || 0) * 100)}%` }} /></div>
+                  <div className="bot-shot-meta">
+                    <span title={s.startedAt ? `提交于 ${new Date(s.startedAt).toLocaleTimeString('zh-CN')}` : ''}>
+                      ⏱ 已跑 {s.startedAt ? fmtDur((Date.now() - s.startedAt) / 1000) : fmtDur((elapsedAvg || 0) * (s.progress || 0))}
+                      {elapsedAvg > 0 && ` · 均 ${fmtDur(elapsedAvg)}/镜`}
+                    </span>
+                  </div>
                   {!!s.tries && (
                     <div className="bot-shot-meta warn">
                       ↻ 已尝试 {s.tries} 次 · 自动重试中（最多 {retry} 次，超了就跳过这一镜）
@@ -4854,7 +4890,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               )}
               {s.status === 'done' && (
                 <div className="bot-shot-meta">
-                  {s.reused ? '♻ 本曲已出片' : '✅'} {s.elapsed ? `${s.elapsed}s · ` : ''}{s.name || '已完成'}
+                  {s.reused ? '♻ 本曲已出片' : '✅'} {s.elapsed ? `⏱ ${fmtDur(s.elapsed)} · ` : ''}{s.name || '已完成'}
                   {s.url && <a href={mediaUrl(s.url)} target="_blank" rel="noreferrer">预览</a>}
                   {s.reused && <span className="muted tiny-text" title="来自同曲指纹索引：这首歌之前跑过这一镜，直接接回来了；点该镜 ▶ 会用当前参数重新生成">同指纹复用</span>}
                 </div>
@@ -5041,6 +5077,16 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         </button>
         {busy && <button className="btn" onClick={stop}>⏹ 停止</button>}
       </div>
+
+      {shots.length > 0 && (timedShots.length > 0 || busy) && (
+        <div className="bot-stat mt8" title="单镜耗时取服务端回填的实际生成时间（含排队与音频切段）；预计剩余＝已完成镜的平均耗时 × 剩余镜数">
+          ⏱ 耗时
+          {timedShots.length > 0 && <span className="bot-stat-hi">已出片 {timedShots.length} 镜 · 累计 {fmtDur(elapsedSum)} · 平均 {fmtDur(elapsedAvg)}/镜</span>}
+          {runningShot && runningShot.startedAt && <span>当前镜 已跑 {fmtDur((Date.now() - runningShot.startedAt) / 1000)}</span>}
+          {leftCount > 0 && etaSec > 0 && <span>剩余 {leftCount} 镜 ≈ 还需 {fmtDur(etaSec)}</span>}
+          {busy && !etaSec && runningShot && <span className="muted tiny-text">跑完第一镜后就能给出剩余预计</span>}
+        </div>
+      )}
 
       {shots.length > 0 && !readyToStitch && doneCount > 0 && (
         <div className="muted tiny-text mt8">
