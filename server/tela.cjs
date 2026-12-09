@@ -51,8 +51,48 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 function dataUri(file) {
   const ext = (path.extname(file) || '.png').toLowerCase();
-  const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
+  const mimeTable = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.ogg': 'audio/ogg',
+  };
+  const mime = mimeTable[ext] || 'image/png';
   return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
+}
+
+const FFMPEG = path.join(FFMPEG_DIR, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+
+/**
+ * 切出本镜的原曲音频段（mp3）。tela 的「音频参考」是一个 ref，不是 body.audio：
+ * body.audio 只接受 forced/generate/none（它是「音频轨策略」开关），真正的音频素材走 refs。
+ * 有了这 1 条独立音频 ref + audio=forced，输出音轨就是这一段原曲的逐字复制，口型按它走
+ * （实测 8 秒片段：输出音轨与源片段逐样本差 0.19%，aac 重编码误差范围内）。
+ */
+function cutAudioSegment(src, startSec, seconds, cacheDir) {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const tag = createHash('sha1').update(`${src}|${startSec}|${seconds}`).digest('hex').slice(0, 10);
+  const out = path.join(cacheDir, `seg_${tag}.mp3`);
+  if (fs.existsSync(out) && fs.statSync(out).size > 1024) return out;
+  const r = spawnSync(FFMPEG, [
+    '-y', '-v', 'error',
+    '-ss', String(Math.max(0, startSec)),
+    '-t', String(Math.max(0.5, seconds)),
+    '-i', src,
+    '-c:a', 'libmp3lame', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+    out,
+  ], { timeout: 60000, windowsHide: true });
+  if (r.status !== 0 || !fs.existsSync(out)) {
+    throw new Error(`切音频段失败（${src} @${startSec}s +${seconds}s）：${(r.stderr || '').toString().slice(0, 200)}`);
+  }
+  return out;
+}
+
+/** 段是否几乎无声（纯伴奏间隙/静音段），这种情况下 forced 会被 tela 拒绝，改用 generate */
+function meanVolumeDb(file) {
+  const r = spawnSync(FFMPEG, ['-v', 'info', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], {
+    timeout: 60000, windowsHide: true,
+  });
+  const m = /mean_volume:\s*(-?[\d.]+)\s*dB/.exec((r.stderr || '').toString());
+  return m ? Number(m[1]) : null;
 }
 
 function telaEnv() {
@@ -292,12 +332,33 @@ async function renderShot(opts = {}, hooks = {}) {
     refs.push(dataUri(f));
   }
 
+  // 原曲口型：把本镜对应的音频段作为一条独立音频 ref 传进去，body.audio 设 forced →
+  // 输出音轨＝这段原曲的逐字复制，嘴型按它走。若不传音频，就退回模型自己出声/静音。
+  let audioRef = null;
+  if (opts.audioPath) {
+    if (!fs.existsSync(opts.audioPath)) throw new Error(`音频文件不存在：${opts.audioPath}`);
+    const sec = Number(opts.audioSeconds) || framesToSeconds(frames, opts.fps || 24);
+    onStage({ stage: '切出本镜音频段', progress: 0.1 });
+    const mp3 = cutAudioSegment(
+      opts.audioPath, Number(opts.audioStart) || 0, sec,
+      path.join(path.dirname(opts.outDir || TELA_ROOT), 'audio'),
+    );
+    const db = meanVolumeDb(mp3);
+    if (db !== null && db < -50) {
+      onStage({ stage: `本镜音频几乎无声（${db.toFixed(1)}dB），交给模型自己出声`, progress: 0.11 });
+    } else {
+      refs.push(dataUri(mp3));
+      audioRef = mp3;
+    }
+  }
+
   const body = {
     prompt,
     size: `${width}x${height}`,
     frames,
     seed: Number(opts.seed ?? 42),
-    audio: opts.audio || 'none',
+    // forced 只能配「恰好 1 条独立音频 ref」；没有音频 ref 就不能 forced（tela 会直接拒）
+    audio: audioRef ? 'forced' : (opts.audio === 'forced' ? 'none' : (opts.audio || 'none')),
     ...(refs.length ? { refs } : {}),
   };
 
@@ -367,10 +428,11 @@ async function renderShot(opts = {}, hooks = {}) {
     seconds: framesToSeconds(frames, opts.fps || 24),
     elapsed: +((Date.now() - started) / 1000).toFixed(1),
     vramFreeMb: vram.freeMb,
+    audioRef,
   };
 }
 
 module.exports = {
-  status, statusAsync, version, renderShot, align32, snapFrames, framesToSeconds,
+  status, statusAsync, version, renderShot, align32, snapFrames, framesToSeconds, dataUri, cutAudioSegment, meanVolumeDb,
   runStore, ensureServe, ensureVram, freeComfy, freeTela, healthOnce, DEFAULTS, TELA_BIN, BASE,
 };

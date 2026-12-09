@@ -347,6 +347,10 @@ async function api(req, res, url) {
       prompt: b.prompt, image: b.image, image2: b.image2,
       width, height, frames, fps: Number(b.fps) || 24,
       seed: b.seed, audio: b.audio || 'none',
+      // 原曲口型：本镜音频段（path + 起点 + 时长）→ refs 里多一条音频 ref，audio 自动 forced
+      audioPath: b.audioPath || null,
+      audioStart: Number(b.audioStart) || 0,
+      audioSeconds: Number(b.audioSeconds) || 0,
       outDir: OUTPUTS, name,
     }, {
       onStage: ({ stage, progress }) => telaStore.update(run.id, {
@@ -362,6 +366,8 @@ async function api(req, res, url) {
           file: r.file, url: `/media/outputs/${encodeURIComponent(path.basename(r.file))}`,
           frames: r.frames, seconds: r.seconds, width: r.width, height: r.height,
           elapsed: r.elapsed, jobId: r.jobId,
+          // audioRef＝这一镜真的把原曲片段喂进去了（forced 口型）；空＝模型自己出声
+          audioRef: r.audioRef || null,
         },
       });
     }).catch((e) => telaStore.update(run.id, { status: 'error', stage: '失败', error: String(e.message || e) }));

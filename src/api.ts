@@ -151,8 +151,10 @@ export const api = {
   telaRender: (payload: {
     prompt: string; image?: string | null; image2?: string | null;
     width?: number; height?: number; frames?: number; fps?: number; seed?: number;
-    /** 块名：给了就会把成片另存一份 workspace/jobs/<jobDir>/shots/<name>.mp4 */
+    /** 拼块名：给了就会把成片另存一份 workspace/jobs/<jobDir>/shots/<name>.mp4 */
     jobDir?: string; name?: string;
+    /** 原曲口型：给了音频就切出本镜对应的一段，作为音频 ref 内联提交（服务端自动 audio=forced） */
+    audioPath?: string | null; audioStart?: number; audioSeconds?: number;
   }) => request<{ runId: string; width: number; height: number; frames: number }>(
     '/api/tela/render', { method: 'POST', body: JSON.stringify(payload) }),
 

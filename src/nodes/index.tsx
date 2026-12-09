@@ -3631,6 +3631,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           image2: submitImage2 || null,
           width: params.width, height: params.height, frames: wantFrames, fps, seed,
           name: outName,
+          // 原曲口型：把本镜那一段原曲切出来当音频 ref（服务端自动 audio=forced；时长按对齐后的帧数算）
+          audioPath: shotAudio,
+          audioStart: parseClock(shot.start),
         });
         setOne(idx, { runId });
         persist({ shots: list });
@@ -4294,7 +4297,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           </div>
           <div className="muted tiny-text mt4">
             {videoBackend === 'tela'
-              ? <>当前＝tela：参考图内联提交，每镜按秒数换算帧数（8 秒＝192 帧，正好在网格上）；720P 5 秒实测约 4 分钟、8 秒约 6~7 分钟。tela 与 ComfyUI 抢显存，开跑前会先让 ComfyUI 卸模型。<b>tela 不吃音频、也没有首尾帧端口</b>：口型不跟原曲，故事画布的两帧会退化成两张参考图。</>
+              ? <>当前＝tela：参考图内联提交，每镜按秒数换算帧数（8 秒＝192 帧，正好在网格上）；720P 5 秒实测约 4 分钟、8 秒约 6~7 分钟。<b>口型走原曲</b>：每镜自动切出对应那段歌当音频参考（forced），输出音轨就是原曲逐字复制。tela 与 ComfyUI 抢显存，开跑前会先让 ComfyUI 卸模型。tela 没有首尾帧端口，故事画布的两帧会退化成两张参考图。</>
               : <>当前＝H3 工作流：走 ComfyUI，支持音频驱动口型与首尾帧，画质偏软。</>}
           </div>
 
