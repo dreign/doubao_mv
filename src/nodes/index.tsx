@@ -1881,7 +1881,7 @@ type BotShot = {
   promptAuto?: string;
   /** 降级标记：本镜实际提交的不是「预期那条链路」出来的东西（如背景合成失败，退回文字场景）。
    *  跑完仍会有成片，但画面语义已经变了，镜卡上要能一眼看到，不能只靠一条 notice。 */
-  degraded?: 'bg-fail';
+  degraded?: 'bg-fail' | 'ff-fail';
   /** 本镜的机位短名（歌手机位池随机所得，界面上显示，重抽运镜时一起换） */
   camName?: string;
   seed: number;
@@ -3539,10 +3539,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         const mode: 'empty' | 'pose' | 'stand' = shot.ffMode || 'stand';
         const xo = shot.ffXoff || { from: 0, to: 0 };
         const sc = shot.ffScale || { from: 0.56, to: 0.56 };
-        const srcKey = `${mainImage}|${shot.ffScene}|${xo.from}|${xo.to}|${sc.from}|${sc.to}|${params.width}x${params.height}`;
-        let bgPath = shot.ffBg || '';
-        let firstImg = shot.ffFirstImg || '';
-        let lastImg = shot.ffLastImg || '';
+        const srcKey = `${mainImage}|${shot.ffScene}|${xo.from}|${xo.to}|${sc.from}|${sc.to}|${params.width}x${params.height}|kp${stageKeepProps ? 1 : 0}`;
+        // 背景只在「这一镜的首尾帧还是这一套参数」时才复用：以前无条件用 shot.ffBg，
+        // 改场景句或切了「保留原图道具」之后，两帧会重新合成到上一套参数的空景上（实测错位）。
+        let bgPath = shot.ffSrc === srcKey ? shot.ffBg || '' : '';
+        let firstImg = shot.ffSrc === srcKey ? shot.ffFirstImg || '' : '';
+        let lastImg = shot.ffSrc === srcKey ? shot.ffLastImg || '' : '';
         if (mode === 'pose') {
           // 姿态镜（躺/坐/被窝）：定妆照是站姿，合成到床上会跟描述打架 → 不烧图，人物图直接当参考
           firstImg = ''; lastImg = '';
@@ -3576,7 +3578,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             setNotice(`镜${shot.n} 首尾帧没做成（${e?.message || '未知原因'}），这一镜退回单帧参考模式`);
           }
           list = list.map((s, i) => (i === idx
-            ? { ...s, ffBg: bgPath || undefined, ffFirstImg: firstImg || undefined, ffLastImg: lastImg || undefined, ffSrc: (firstImg && lastImg) || (mode === 'empty' && bgPath) ? srcKey : undefined }
+            ? {
+              ...s, ffBg: bgPath || undefined, ffFirstImg: firstImg || undefined, ffLastImg: lastImg || undefined,
+              ffSrc: (firstImg && lastImg) || (mode === 'empty' && bgPath) ? srcKey : undefined,
+              // 首尾帧没合成出来＝这一镜实际提交的是单帧，和画布设定不是一回事，镜卡上要标出来
+              degraded: !firstImg && !lastImg ? 'ff-fail' as const : undefined,
+            }
             : s));
           setShots(list);
           persist({ shots: list });
@@ -4931,6 +4938,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                       <span className="tiny-text" style={{ color: '#e5484d' }}
                         title="背景合成失败：这一镜用的是「原人物图 + 文字场景」，不是你的背景图。修好后重跑这一镜即可">
                         ⚠ 背景未合成
+                      </span>
+                    )}
+                    {s.degraded === 'ff-fail' && (
+                      <span className="tiny-text" style={{ color: '#e5484d' }}
+                        title="首尾帧没合成出来：这一镜实际提交的是单帧参考图，不是首尾帧。重跑这一镜或换场景句再试">
+                        ⚠ 首尾帧未合成
                       </span>
                     )}
                     <button className="bot-mini" title="换这一镜的景别与机位（区间和种子不变）"
