@@ -1873,6 +1873,15 @@ type BotShot = {
   /** 本镜的运镜原文，换运镜时用它定位并在提示词里替换 */
   motion?: string;
   motionLabel?: string;
+  /** 本镜生成提示词所用的模板（含 {story}/{motion}/{hands} 等占位）。
+   *  重排动作/表情/场景时按「模板 + 槽位」重建，而不是对渲染后的全文做 replace：
+   *  全文 replace 只换第一处，且新文案里出现 $& 之类会被当成替换模式（实测会吞字）。 */
+  promptTpl?: string;
+  /** 上次「自动装配」出来的提示词，用来判断用户是否手改过（手改过就不再重建，只做安全替换） */
+  promptAuto?: string;
+  /** 降级标记：本镜实际提交的不是「预期那条链路」出来的东西（如背景合成失败，退回文字场景）。
+   *  跑完仍会有成片，但画面语义已经变了，镜卡上要能一眼看到，不能只靠一条 notice。 */
+  degraded?: 'bg-fail';
   /** 本镜的机位短名（歌手机位池随机所得，界面上显示，重抽运镜时一起换） */
   camName?: string;
   seed: number;
@@ -2557,11 +2566,16 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const st = styles[i];
       // 双人：拆镜这一刻就把提示词转成双人版，界面里看到的＝实际提交给模型的那一段
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
+      const promptFinal = vocalWrap(stageSetOf(styled));
+      // 记下「模板 + 自动装配结果」：重排只重建槽位，手改过的提示词才退回字符串替换
+      const promptTpl = (sceneAct || stage || voice) ? tplUse : undefined;
       list.push({
         n: i + 1,
         label: `镜${i + 1} · ${voice ? (vo?.cn || '半身') : mUsed.label}${voice && voScene && vo?.kind !== 'product' ? ` · ${voScene.name}` : ''}${duo ? ` · 图${person}` : ''}${stage && act ? ` · ${act.name}` : ''}${stage && face ? ` · ${face.name}` : ''}${stage && prop ? ` · ${prop.name}` : ''}${st ? ` · ${st.cn}` : ''}${sceneAct && sceneDuet ? (sceneChorus ? ' · 合唱' : ' · 对唱') : ''}${stage && stageDuet ? (stageChorus ? ' · 合唱' : ' · 对唱') : ''}${(stage || sceneAct) ? (stage ? (stageMode === 'plate' ? ' · 锁景' : ' · 造景') : (sceneMode === 'plate' ? ' · 锁景' : ' · 造景')) : ''}${sbShot ? ` · ${sbShot.place.cn}${sbShot.mode === 'empty' ? '·造景·空镜' : sbShot.mode === 'pose' ? '·造景·姿态' : '·锁景·首尾帧'}${sbShot.perf ? `${sbShot.perfKind === 'cam' ? '·🎥' : sbShot.perfKind === 'none' ? '·✍?' : '·✍'}${sbShot.perf.slice(0, 8)}` : ''}` : ''}`,
         start: clock(cur), end: clock(cur + len), seconds: len,
-        prompt: vocalWrap(stageSetOf(styled)),
+        prompt: promptFinal,
+        promptTpl,
+        promptAuto: promptFinal,
         motion: mUsed.text,
         motionLabel: mUsed.label,
         camName: mUsed.angleName,
@@ -2654,16 +2668,23 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const swapped = cutOf(shot.motion || '') !== cutOf(m.text) || dutchOf(shot.motion || '') !== dutchOf(m.text);
     // 双人：重拼出来的模板又是单数开场句，重排运镜后必须再过一遍双人改写
     const duetFix = (p: string) => vocalize(stageSetOf(p));
+    // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
+    // 有模板且未手改：直接按槽位重建（比 replace 旧运镜句更稳，运镜句里常带括号与逗号）
+    const pAuto = duetFix(
+      (!swapped && shot.promptTpl && shot.prompt === shot.promptAuto)
+        ? applyStyle(fillSceneActPrompt(shot.promptTpl, m, shot.story || ''), shot.videoStyleId || '')
+        : (!swapped && shot.motion && shot.prompt.includes(shot.motion))
+          ? applyStyle(shot.prompt.replace(shot.motion, () => m.text), shot.videoStyleId || '')
+          : applyStyle(rebuilt, shot.videoStyleId || ''));
     return {
       label: voice ? `镜${shot.n} · ${VO_KIND_CN[shot.voKind || 'half']}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`
         : `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
       motion: m.text,
       motionLabel: m.label,
       camName: m.angleName,
-      // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
-      prompt: duetFix((!swapped && shot.motion && shot.prompt.includes(shot.motion))
-        ? applyStyle(shot.prompt.replace(shot.motion, m.text), shot.videoStyleId || '')
-        : applyStyle(rebuilt, shot.videoStyleId || '')),
+      prompt: pAuto,
+      // 手改过的镜：这一轮只替换了运镜句，保留原「自动版」指纹，后续重排仍不会覆盖手改
+      promptAuto: (shot.promptTpl && shot.prompt === shot.promptAuto) ? pAuto : shot.promptAuto,
     };
   };
 
@@ -2763,6 +2784,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       const story = `${scenePart}${scenePart ? ' ' : ''}${v.en}`;
       const tplUse = v.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
         : (voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE : tpl;
+      const pVo = applyStyle(fillSceneActPrompt(tplUse, v.motion, story), s.videoStyleId || '');
       return {
         ...s,
         voKind: v.kind,
@@ -2770,7 +2792,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         story,
         motion: v.motion.text, motionLabel: v.motion.label,
         label: `镜${s.n} · ${v.cn}${sc ? ` · ${sc.name}` : ''}${s.videoStyleName ? ` · ${s.videoStyleName}` : ''}`,
-        prompt: applyStyle(fillSceneActPrompt(tplUse, v.motion, story), s.videoStyleId || ''),
+        prompt: pVo,
+        promptTpl: tplUse,
+        promptAuto: pVo,
         status: 'idle' as BotShotStatus, url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
       };
     });
@@ -2787,19 +2811,22 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       if (!sc) return s;
       const oldEn = s.voSceneEn || '';
       const story = oldEn && (s.story || '').includes(oldEn)
-        ? (s.story || '').replace(oldEn, sc.en)
+        ? (s.story || '').replace(oldEn, () => sc.en)
         : `${voSceneEn(sc)} ${s.story || ''}`.trim();
       const tplUse = s.voKind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
         : (tpl === DEFAULT_VOICE_PROMPT ? DEFAULT_VOICE_PROMPT_SCENE : tpl);
-      const prompt = oldEn && s.prompt.includes(oldEn)
-        ? s.prompt.replace(oldEn, sc.en)
-        : applyStyle(fillSceneActPrompt(tplUse, motionOf(s), story), s.videoStyleId || '');
+      const auto = s.promptAuto === undefined || s.prompt === s.promptAuto;
+      const pBg = (oldEn && auto && s.prompt.includes(oldEn))
+        ? s.prompt.replace(oldEn, () => sc.en)
+        : applyStyle(fillSceneActPrompt(s.promptTpl || tplUse, motionOf(s), story), s.videoStyleId || '');
       return {
         ...s,
         voSceneId: sc.id, voSceneName: sc.name, voSceneEn: sc.en,
         story,
         label: `镜${s.n} · ${VO_KIND_CN[(s.voKind || 'half') as VoKind]} · ${sc.name}${s.videoStyleName ? ` · ${s.videoStyleName}` : ''}`,
-        prompt,
+        prompt: pBg,
+        promptTpl: s.promptTpl || tplUse,
+        promptAuto: auto ? pBg : s.promptAuto,
         status: 'idle' as BotShotStatus, url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
       };
     });
@@ -2823,10 +2850,67 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     }
   };
 
+  /** 锁景类分支的公共骨架：空景（可复用镜上已生成的）→ 人物合成 → 返回 base。
+   *
+   *  望月 / 巨物 / 融合 / 场景锁景原本各写了 ~60 行几乎相同的代码：改一次缓存键要改五遍，
+   *  而且只有「背景参考图」那条会标 degraded，其余三条合成失败时镜卡仍是绿的（实测漏过）。
+   *  统一到这里，一处修全改；失败一律 failed=true，由调用方把这一镜标成 degraded。 */
+  const ensureComposed = async (o: {
+    n: number; label: string; bgPrompt: string; negative: string; person: string;
+    prefix?: string; fgScale?: number; cacheKey: string;
+    cachedBase?: string; cachedBg?: string; seed: number;
+  }): Promise<{ base: string; bgPath: string; failed: boolean }> => {
+    if (o.cachedBase) return { base: o.cachedBase, bgPath: o.cachedBg || '', failed: false };
+    try {
+      setNotice(`镜${o.n} ${o.label}：正在生背景图（约 30~60 秒）`);
+      const bgPath = o.cachedBg || (await api.stageBackdrop({
+        prompt: o.bgPrompt, negative: o.negative, seed: o.seed,
+        width: params.width, height: params.height,
+        ...(o.prefix ? { prefix: o.prefix } : {}),
+      })).path;
+      setNotice(`镜${o.n} ${o.label}：背景图出来了，正在把人物合成进去`);
+      const c = await api.stageComposite({
+        person: o.person, relight: stageRelight, bg: bgPath,
+        width: params.width, height: params.height, keepProps: stageKeepProps,
+        ...(o.fgScale ? { fgScale: o.fgScale } : {}),
+      });
+      return { base: c.path, bgPath, failed: false };
+    } catch (e: any) {
+      setNotice(`镜${o.n} ${o.label}没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
+      return { base: '', bgPath: '', failed: true };
+    }
+  };
+
   /** 场景×动作版：用某一镜已存的运镜拼一个 Motion，供重拼提示词用（没存就退回空运镜） */
   const motionOf = (s: BotShot): Motion => ({
     label: s.motionLabel || '', text: s.motion || '', size: '', angle: '', move: '',
   });
+
+  /** 重排某镜的提示词：优先按「模板 + 槽位」重建，手改过的才做安全替换。
+   *
+   *  为什么不再对全文 replace：
+   *    1. `prompt.replace(story, 新文)` 只换第一处；story 与场景句有重叠片段时会错位；
+   *    2. 新文里出现 `$&`、`$1` 时，替换串会被当成替换模式，实测吞字；
+   *    3. 用户在镜卡手改过提示词后，`includes(story)` 往往判假，旧代码会改用全局模板整段重生成，手改全丢。
+   *  现在：模板在且未手改 → 重建；手改过 → 函数式替换（`$` 不做特殊解释），保留手改。 */
+  const rebuildPrompt = (shot: BotShot, storyText: string, m: Motion): { prompt: string; promptAuto: string } => {
+    const auto = shot.promptAuto === undefined || shot.prompt === shot.promptAuto;
+    if (shot.promptTpl && auto) {
+      let p = applyStyle(fillSceneActPrompt(shot.promptTpl, m, storyText), shot.videoStyleId || '');
+      p = vocalize(stageSetOf(p));
+      return { prompt: p, promptAuto: p };
+    }
+    // 手改过：只做安全替换，指纹保持「旧自动版」或旧 prompt，下一轮仍然认得这是手改的
+    if (shot.prompt && shot.story && shot.prompt.includes(shot.story)) {
+      return {
+        prompt: applyStyle(shot.prompt.replace(shot.story, () => storyText), shot.videoStyleId || ''),
+        promptAuto: shot.promptAuto ?? shot.prompt,
+      };
+    }
+    let p = applyStyle(fillSceneActPrompt(shot.promptTpl || tpl, m, storyText), shot.videoStyleId || '');
+    p = vocalize(stageSetOf(p));
+    return { prompt: p, promptAuto: p };
+  };
 
   /** 场景×动作版：把一对模板写回某一镜（提示词能定位到旧文字就原地替换，否则按模板重拼）。
    *  写进 shot.story 的是**英文**整段（Setting / Action），因为提示词必须全英文（02 §0）。 */
@@ -2842,13 +2926,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ?.en || 'sings the same line a half beat behind the other, weight easing onto the other hip',
       )
       : pairEnText(pair);
-    const rebuilt = applyStyle(shot.story && shot.prompt.includes(shot.story)
-      ? shot.prompt.replace(shot.story, text)
-      : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || '');
+    const rebuilt = rebuildPrompt(shot, text, motionOf(shot));
     return {
       story: text,
       sceneId: pair.sceneId, sceneName: pair.sceneName, actionId: pair.actionId, actionName: pair.actionName,
-      prompt: sceneAct && sceneDuet ? vocalize(rebuilt) : rebuilt,
+      prompt: rebuilt.prompt,
+      promptAuto: rebuilt.promptAuto,
       // 换了场景与动作＝换了一条片段，清掉重跑标记，点 ▶ 直接用新内容重跑
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
@@ -2894,6 +2977,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (act) parts.push((stage && stageChorus ? '两人·' : '') + act.name);
     if (face) parts.push(face.name);
     if (prop) parts.push(prop.name);
+    const rbBeat = rebuildPrompt(shot, text, motionOf(shot));
     return {
       story: text,
       actionId: act?.id,
@@ -2903,9 +2987,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
-      prompt: vocalize(stageSetOf(applyStyle(shot.story && shot.prompt.includes(shot.story)
-        ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''))),
+      prompt: rbBeat.prompt,
+      promptAuto: rbBeat.promptAuto,
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
   };
@@ -2921,6 +3004,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (actR && !(stage && stageChorus)) parts.push(`右·${actR.name}`);
     if (face) parts.push(face.name);
     if (prop) parts.push(prop.name);
+    // 按模板重建会带回「唯一的歌手」这种单数开场句，双人版必须再走一遍双人改写（幂等）
+    const rbDuet = rebuildPrompt(shot, text, motionOf(shot));
+    const pDuet = vocalize(stageSetOf(rbDuet.prompt));
     return {
       story: text,
       actionId: actL?.id,
@@ -2930,10 +3016,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       propId: prop?.id,
       propName: prop?.name,
       label: parts.filter(Boolean).join(' · '),
-      // 按模板重拼会带回「唯一的歌手」这种单数开场句，双人版必须再走一遍双人改写（幂等）
-      prompt: vocalize(stageSetOf(applyStyle(shot.story && shot.prompt.includes(shot.story)
-        ? shot.prompt.replace(shot.story, text)
-        : fillSceneActPrompt(tpl, motionOf(shot), text), shot.videoStyleId || ''))),
+      prompt: pDuet,
+      promptAuto: pDuet,
       status: 'idle', url: undefined, name: undefined, runId: undefined, error: undefined, progress: 0,
     };
   };
@@ -3237,7 +3321,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 图2 只是「参考对象」，模型会自己编一个场地，等于背景图白传（实测）。
       // 望月/巨物/融合三种有各自的背景分支，这里必须精确判 ref，不能让它们也吃这条。
       if (stage && stageBgMode === 'ref' && stageComposite && bgRef) {
-        const srcKey = `${mainImage}|${bgRef}|kp${stageKeepProps ? 1 : 0}`;
+        // 缓存键要把「会改变像素结果」的输入全带上：画幅、重打光、保留道具。
+        // 以前只写「人物|背景」，切 720P→1080P 或打开舞台光重打光后仍命中旧图，
+        // 镜卡写着已合成，实际提交的是上一档尺寸 / 未重打光的那张（实测）。
+        const srcKey = `${mainImage}|${bgRef}|${params.width}x${params.height}|rl${stageRelight ? 1 : 0}|kp${stageKeepProps ? 1 : 0}`;
         let base = shot.stageBase && shot.stageBaseSrc === srcKey ? shot.stageBase : '';
         if (!base) {
           try {
@@ -3249,9 +3336,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           } catch (e: any) {
             base = '';
             setNotice(`镜${shot.n} 背景合成没成功（${e?.message || '未知原因'}），这一镜退回普通参考图模式`);
+            // 合成失败必须留在镜上：这一镜提交的是「原人物图 + 文字场景」，背景不是用户的图。
+            // 只弹一句 notice 的话，跑完镜卡是绿的，用户看不出这一镜背景已经丢了（实测踩过）。
+            list = list.map((s, i) => (i === idx ? { ...s, degraded: 'bg-fail' as const } : s));
+            setShots(list);
+            persist({ shots: list });
           }
           if (base) {
-            list = list.map((s, i) => (i === idx ? { ...s, stageBase: base, stageBaseSrc: srcKey } : s));
+            list = list.map((s, i) => (i === idx ? { ...s, stageBase: base, stageBaseSrc: srcKey, degraded: undefined } : s));
             setShots(list);
             persist({ shots: list });
           }
@@ -3297,31 +3389,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         // 之前是纯文字塞进视频提示词，模型只能把楼阁「画」成一个平面，材质与空间比例都撑不住（实测）。
         const prevId = shot.wkSceneId || (idx > 0 ? list[idx - 1]?.wkSceneId : undefined);
         const wk = buildWangyueBackdrop(Date.now() + idx * 7919 + shot.n * 131, prevId);
-        const srcKey = `${mainImage}|${wk.text}|${params.width}x${params.height}`;
-        let base = shot.wyBase && shot.wyBaseSrc === srcKey ? shot.wyBase : '';
-        let bgPath = shot.wyBg || '';
-        if (!base) {
-          try {
-            setNotice(`镜${shot.n} 望月仙境：正在生背景图（${wk.scene.cn}，1080P，约 30~60 秒）`);
-            if (!bgPath) {
-              const bg = await api.stageBackdrop({
-                prompt: wk.text, negative: JUWU_NEGATIVE,
-                seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'wybg',
-              });
-              bgPath = bg.path;
-            }
-            setNotice(`镜${shot.n} 望月仙境：背景图出来了，正在把人物合成进「${wk.scene.cn}」`);
-            const c = await api.stageComposite({
-              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
-              fgScale: 0.7,
-            });
-            base = c.path;
-          } catch (e: any) {
-            base = '';
-            bgPath = '';
-            setNotice(`镜${shot.n} 望月仙境没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
-          }
-        }
+        const srcKey = `${mainImage}|${wk.text}|${params.width}x${params.height}|rl${stageRelight ? 1 : 0}|kp${stageKeepProps ? 1 : 0}`;
+        const { base, bgPath, failed } = await ensureComposed({
+          n: shot.n, label: `望月仙境（${wk.scene.cn}）`, bgPrompt: wk.text, negative: JUWU_NEGATIVE, person: mainImage,
+          prefix: 'wybg', fgScale: 0.7, cacheKey: srcKey,
+          cachedBase: shot.wyBaseSrc === srcKey ? shot.wyBase : undefined,
+          cachedBg: shot.wyBaseSrc === srcKey ? shot.wyBg : undefined, seed: seed + idx * 131,
+        });
         if (base) {
           submitImage = base;
           submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
@@ -3339,6 +3413,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? {
             ...s, wkSceneId: wk.scene.id, wkSceneName: wk.scene.cn, wkSceneText: wk.text,
             wyBg: bgPath || undefined, wyBase: base || undefined, wyBaseSrc: base ? srcKey : undefined,
+            degraded: failed ? 'bg-fail' as const : undefined,
           }
           : s));
         setShots(list);
@@ -3350,32 +3425,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         // 为什么绕这一圈：巨物的「大」全靠像素里的透视和遮挡，H3 光看文字会把它缩成一堵墙（实测）。
         const prevId = shot.jwSceneId || (idx > 0 ? list[idx - 1]?.jwSceneId : undefined);
         const jw = buildJuwuSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId);
-        const srcKey = `${mainImage}|${jw.text}|${params.width}x${params.height}`;
-        let base = shot.jwuBase && shot.jwuBaseSrc === srcKey ? shot.jwuBase : '';
-        let bgPath = shot.jwuBg || '';
-        if (!base) {
-          try {
-            setNotice(`镜${shot.n} 巨物仙境：正在生背景图（${jw.scene.cn}，约 30~60 秒）`);
-            if (!bgPath) {
-              const bg = await api.stageBackdrop({
-                prompt: jw.text, negative: JUWU_NEGATIVE,
-                seed: seed + idx * 131, width: params.width, height: params.height,
-              });
-              bgPath = bg.path;
-            }
-            setNotice(`镜${shot.n} 巨物仙境：背景图出来了，正在把人物合成进「${jw.scene.cn}」`);
-            const c = await api.stageComposite({
-              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
-              // 人小一点、巨物大一点：0.7 是「站在巨物脚下」的比例，0.9 会把人撑满画面、把巨物压回一堵墙
-              fgScale: 0.7,
-            });
-            base = c.path;
-          } catch (e: any) {
-            base = '';
-            bgPath = '';
-            setNotice(`镜${shot.n} 巨物仙境没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
-          }
-        }
+        const srcKey = `${mainImage}|${jw.text}|${params.width}x${params.height}|rl${stageRelight ? 1 : 0}|kp${stageKeepProps ? 1 : 0}`;
+        // 人小一点、巨物大一点：0.7 是「站在巨物脚下」的比例，0.9 会把人撑满画面、把巨物压回一堵墙
+        const { base, bgPath, failed } = await ensureComposed({
+          n: shot.n, label: `巨物仙境（${jw.scene.cn}）`, bgPrompt: jw.text, negative: JUWU_NEGATIVE, person: mainImage,
+          fgScale: 0.7, cacheKey: srcKey,
+          cachedBase: shot.jwuBaseSrc === srcKey ? shot.jwuBase : undefined,
+          cachedBg: shot.jwuBaseSrc === srcKey ? shot.jwuBg : undefined, seed: seed + idx * 131,
+        });
         if (base) {
           submitImage = base;
           submitImage2 = null; // 合成图里已经有场地，再塞图2 反而会让模型重画舞台
@@ -3393,6 +3450,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? {
             ...s, jwSceneId: jw.scene.id, jwSceneName: jw.scene.cn, jwSceneText: jw.text,
             jwuBg: bgPath || undefined, jwuBase: base || undefined, jwuBaseSrc: base ? srcKey : undefined,
+            degraded: failed ? 'bg-fail' as const : undefined,
           }
           : s));
         setShots(list);
@@ -3404,31 +3462,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         // 主结构决定空间骨架；平台地面与天体这两个槽位强制留在主结构本家，避免「天宫浮在无云深空」这类矛盾拼法。
         const prevId = shot.fuMainId || (idx > 0 ? list[idx - 1]?.fuMainId : undefined);
         const fu = buildFusionSceneAvoid(Date.now() + idx * 7919 + shot.n * 131, prevId, fuseMix);
-        const srcKey = `${mainImage}|${fu.text}|${params.width}x${params.height}`;
-        let base = shot.fuBase && shot.fuBaseSrc === srcKey ? shot.fuBase : '';
-        let bgPath = shot.fuBg || '';
-        if (!base) {
-          try {
-            setNotice(`镜${shot.n} 融合仙境：正在生背景图（${fu.mixCn}，1080P，约 30~90 秒）`);
-            if (!bgPath) {
-              const bg = await api.stageBackdrop({
-                prompt: fu.text, negative: FUSION_NEGATIVE,
-                seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'fubg',
-              });
-              bgPath = bg.path;
-            }
-            setNotice(`镜${shot.n} 融合仙境：背景图出来了，正在把人物合成进「${fu.mixCn}」`);
-            const c = await api.stageComposite({
-              person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
-              fgScale: 0.7,
-            });
-            base = c.path;
-          } catch (e: any) {
-            base = '';
-            bgPath = '';
-            setNotice(`镜${shot.n} 融合仙境没做成（${e?.message || '未知原因'}），这一镜退回「描述场景」模式`);
-          }
-        }
+        const srcKey = `${mainImage}|${fu.text}|${params.width}x${params.height}|rl${stageRelight ? 1 : 0}|kp${stageKeepProps ? 1 : 0}`;
+        const { base, bgPath, failed } = await ensureComposed({
+          n: shot.n, label: `融合仙境（${fu.mixCn}）`, bgPrompt: fu.text, negative: FUSION_NEGATIVE, person: mainImage,
+          prefix: 'fubg', fgScale: 0.7, cacheKey: srcKey,
+          cachedBase: shot.fuBaseSrc === srcKey ? shot.fuBase : undefined,
+          cachedBg: shot.fuBaseSrc === srcKey ? shot.fuBg : undefined, seed: seed + idx * 131,
+        });
         if (base) {
           submitImage = base;
           submitImage2 = null;
@@ -3445,6 +3485,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? {
             ...s, fuMainId: fu.mainId, fuMixName: fu.mixCn, fuSceneText: fu.text,
             fuBg: bgPath || undefined, fuBase: base || undefined, fuBaseSrc: base ? srcKey : undefined,
+            degraded: failed ? 'bg-fail' as const : undefined,
           }
           : s));
         setShots(list);
@@ -3460,31 +3501,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         const sceneEn = sceneTpl?.en
           || (/Setting:\s*(.+?)\.\s*(?:Action:|The singer|$)/i.exec(shot.story || '')?.[1] || '').trim();
         if (sceneEn) {
-          const srcKey = `${mainImage}|${sceneEn}|${params.width}x${params.height}`;
-          let base = shot.scBase && shot.scBaseSrc === srcKey ? shot.scBase : '';
-          let bgPath = shot.scBg || '';
-          if (!base) {
-            try {
-              setNotice(`镜${shot.n} 场景锁景：正在生场景空景（${sceneTpl?.name || '自定义场景'}，1080P，约 30~60 秒）`);
-              if (!bgPath) {
-                const bg = await api.stageBackdrop({
-                  prompt: sceneEn, negative: JUWU_NEGATIVE,
-                  seed: seed + idx * 131, width: params.width, height: params.height, prefix: 'scbg',
-                });
-                bgPath = bg.path;
-              }
-              setNotice(`镜${shot.n} 场景锁景：空景出来了，正在把人物合成进「${sceneTpl?.name || '场景'}」`);
-              const c = await api.stageComposite({
-                person: mainImage, relight: stageRelight, bg: bgPath, width: params.width, height: params.height, keepProps: stageKeepProps,
-                fgScale: 0.72,
-              });
-              base = c.path;
-            } catch (e: any) {
-              base = '';
-              bgPath = '';
-              setNotice(`镜${shot.n} 场景锁景没做成（${e?.message || '未知原因'}），这一镜退回「语词造景」`);
-            }
-          }
+          const srcKey = `${mainImage}|${sceneEn}|${params.width}x${params.height}|rl${stageRelight ? 1 : 0}|kp${stageKeepProps ? 1 : 0}`;
+          const { base, bgPath, failed } = await ensureComposed({
+            n: shot.n, label: `场景锁景（${sceneTpl?.name || '自定义场景'}）`, bgPrompt: sceneEn, person: mainImage,
+            negative: JUWU_NEGATIVE, prefix: 'scbg', fgScale: 0.72, cacheKey: srcKey,
+            cachedBase: shot.scBaseSrc === srcKey ? shot.scBase : undefined,
+            cachedBg: shot.scBaseSrc === srcKey ? shot.scBg : undefined, seed: seed + idx * 131,
+          });
           if (base) {
             submitImage = base;
             submitImage2 = null; // 合成图里已有场地，再塞图2 会让模型重画场景
@@ -3497,7 +3520,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             ), shot.videoStyleId || '');
           }
           list = list.map((s, i) => (i === idx
-            ? { ...s, scBg: bgPath || undefined, scBase: base || undefined, scBaseSrc: base ? srcKey : undefined }
+            ? {
+              ...s, scBg: bgPath || undefined, scBase: base || undefined, scBaseSrc: base ? srcKey : undefined,
+              degraded: failed ? 'bg-fail' as const : undefined,
+            }
             : s));
           setShots(list);
           persist({ shots: list });
@@ -4900,6 +4926,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                     <span className="bot-motion-name">{s.motionLabel || s.motion || '—'}</span>
                     {stage && !!s.camName && (
                       <span className="muted tiny-text" title="本镜机位（切镜时在「机位池」里随机，最近三镜不撞）">📷 {s.camName}</span>
+                    )}
+                    {s.degraded === 'bg-fail' && (
+                      <span className="tiny-text" style={{ color: '#e5484d' }}
+                        title="背景合成失败：这一镜用的是「原人物图 + 文字场景」，不是你的背景图。修好后重跑这一镜即可">
+                        ⚠ 背景未合成
+                      </span>
                     )}
                     <button className="bot-mini" title="换这一镜的景别与机位（区间和种子不变）"
                       disabled={busy} onClick={() => rerollShot(i)}>🎲</button>
