@@ -51,6 +51,9 @@ function Canvas() {
   /** 导演台镜像的镜头：分镜台没拆分镜时，底部时间轴改显示它 */
   const stageNodeId = useCanvas((s) => s.stageNodeId);
   const stageShots = useCanvas((s) => s.stageShots);
+  /** 右侧任务信息：每镜提交给 ComfyUI / tela 的记录（参数、任务号、进度、报错） */
+  const taskLog = useCanvas((s) => s.taskLog);
+  const clearTasks = useCanvas((s) => s.clearTasks);
   const { fitView } = useReactFlow();
 
   const [health, setHealth] = useState<any>(null);
@@ -68,8 +71,15 @@ function Canvas() {
     toastTimer.current = window.setTimeout(() => setToast(null), action ? 6500 : 4200);
   };
 
+  const [tela, setTela] = useState<any>(null);
+
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth({ comfy: false, ffmpeg: false }));
+    // tela 是懒启动的：这里只读状态（不触发拉起），让右侧环境区能看出「档位对不对、serve 有没有在跑」
+    api.telaStatus().then(setTela).catch(() => setTela(null));
+    const tt = window.setInterval(() => {
+      api.telaStatus().then(setTela).catch(() => {});
+    }, 8000);
     // 刷新后恢复的素材可能文件已被清理，校验并清除失效项
     const assets = useCanvas.getState().assets;
     if (assets.image || assets.audio || assets.lyrics) {
@@ -77,6 +87,7 @@ function Canvas() {
         .then((valid) => useCanvas.getState().hydrateAssets(valid))
         .catch(() => {});
     }
+    return () => window.clearInterval(tt);
   }, []);
 
   useEffect(() => {
@@ -422,6 +433,49 @@ function Canvas() {
           ) : (
             <div className="pick-panel pick-empty">点击分镜台镜头卡片或底部时间轴的任意一镜，这里显示该镜提示词。</div>
           )}
+          <div className="panel-title mt16 row" style={{ justifyContent: 'space-between' }}>
+            <span>任务信息 <span className="muted tiny-text">{taskLog.length ? `${taskLog.length} 条` : ''}</span></span>
+            {taskLog.length > 0 && <button className="btn tiny ghost" title="清空右侧这些提交记录（不影响镜头与已出的片）" onClick={clearTasks}>清空</button>}
+          </div>
+          {taskLog.length === 0 ? (
+            <div className="muted tiny-text">还没有提交过。点任意一镜的 ▶，这里会出现：发给谁（ComfyUI 工作流 / tela）、任务号、帧数与尺寸、种子、参考图张数、进度、耗时，以及失败原因。</div>
+          ) : (
+            <div className="tasklist">
+              {taskLog.map((t) => (
+                <div key={t.id} className={`taskrow st-${t.status}`}>
+                  <div className="taskrow-head">
+                    <span className={`badge ${t.status === 'running' ? 'running' : t.status === 'done' ? 'done' : t.status === 'error' ? 'error' : 'queued'}`}>
+                      {t.status === 'queued' ? '排队' : t.status === 'running' ? '运行中' : t.status === 'done' ? '完成' : '失败'}
+                    </span>
+                    <b>{t.label}</b>
+                    <span className="task-engine">{t.engine === 'tela' ? 'tela' : 'ComfyUI'}</span>
+                    {t.progress !== undefined && t.status === 'running' && (
+                      <span className="muted tiny-text">{Math.round((t.progress || 0) * 100)}%</span>
+                    )}
+                  </div>
+                  <div className="task-meta">
+                    {t.route && <span title="ComfyUI 工作流 / tela 档位">{t.route}</span>}
+                    {t.frames ? <span>{t.frames} 帧</span> : null}
+                    {t.size && <span>{t.size}</span>}
+                    {t.seed !== undefined && <span>seed {t.seed}</span>}
+                    {t.seconds ? <span>{t.seconds}s</span> : null}
+                    {t.refs !== undefined && <span>{t.refs} 图</span>}
+                    {t.audio && <span>音频 {t.audio}</span>}
+                    {t.elapsed !== undefined && <span className="bot-stat-hi">{Math.round(t.elapsed)}s</span>}
+                  </div>
+                  {t.jobId && (
+                    <button className="task-id" title="点一下复制任务号，可直接拿去查服务端状态"
+                      onClick={() => { navigator.clipboard?.writeText(t.jobId!); notify(`已复制任务号 ${t.jobId}`); }}>
+                      {t.jobId}
+                    </button>
+                  )}
+                  {t.note && <div className="task-note">{t.note}</div>}
+                  {t.error && <div className="task-error" title={t.error}>{t.error}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="panel-title mt16">任务日志</div>
           {job ? (
             <>
@@ -435,6 +489,11 @@ function Canvas() {
           <div className="panel-title mt16">环境</div>
           <div className="env-list">
             <div><span>ComfyUI</span><b>{health?.comfy ? '已连接' : '未连接'}</b></div>
+            <div><span>tela</span><b>
+              {tela
+                ? `${tela.serve?.up ? 'serve 在跑' : '未启动'} · ${tela.profile || '—'}${tela.steps ? ` ${tela.steps} 步` : ''}${tela.serve?.busy ? ` · 生成中 ${tela.serve.busy}` : ''}${tela.serve?.queue ? ` · 排队 ${tela.serve.queue}` : ''}`
+                : '未连接'}
+            </b></div>
             <div><span>ffmpeg</span><b>{health?.ffmpeg ? '可用' : '缺失'}</b></div>
             <div><span>输出目录</span><b className="tiny-text">{health?.outputDir || '—'}</b></div>
           </div>

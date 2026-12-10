@@ -208,9 +208,46 @@ export type StageShot = {
   person?: 1 | 2;
 };
 
+/**
+ * 右侧「任务信息」的一条：这一镜提交给了谁、带什么参数、现在到哪一步、错在哪。
+ * 由节点在提交/轮询/结束三处写入，App 只读渲染。比任务日志（纯文本行）更适合排查问题。
+ */
+export type TaskEntry = {
+  id: string;
+  at: number;
+  /** 展示标题，如「镜3 · 舞台画布」 */
+  label: string;
+  nodeId?: string;
+  engine: 'comfyui' | 'tela';
+  /** comfyui 记工作流 id；tela 记档位（pika6 / turbo4） */
+  route?: string;
+  status: 'queued' | 'running' | 'done' | 'error';
+  /** comfyui 的 runId 或 tela 的 vid_xxx */
+  jobId?: string;
+  frames?: number;
+  size?: string;
+  seed?: number;
+  seconds?: number;
+  /** 'none' 或切出来的音频段文件名 */
+  audio?: string;
+  /** 提交了几张参考图 */
+  refs?: number;
+  elapsed?: number;
+  progress?: number;
+  error?: string;
+  /** 降级/提示（如「背景合成没成功，退回文字场景」） */
+  note?: string;
+};
+
 interface CanvasState {
   nodes: any[];
   edges: any[];
+  /** 右侧「任务信息」面板：每次往 ComfyUI / tela 提交都留一条，含参数、任务号、进度、报错。
+   *  只存内存里最近 30 条，刷新页面会清空（镜头本身的 runId 仍留在节点数据里，可继续接回）。 */
+  taskLog: TaskEntry[];
+  pushTask: (t: Omit<TaskEntry, 'id' | 'at'>) => string;
+  patchTask: (id: string, patch: Partial<TaskEntry>) => void;
+  clearTasks: () => void;
   assets: Record<AssetKind, Asset | null>;
   params: Params;
   analysis: Analysis | null;
@@ -300,6 +337,17 @@ export const useCanvas = create<CanvasState>((set, get) => ({
   analysis: null,
   shots: [],
   jobs: {},
+  taskLog: [],
+  pushTask: (t) => {
+    const id = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    // 新的排最前，只留最近 30 条：够翻回上一批，又不至于把面板撑爆
+    set({ taskLog: [{ ...t, id, at: Date.now() }, ...get().taskLog].slice(0, 30) });
+    return id;
+  },
+  patchTask: (id, patch) => {
+    set({ taskLog: get().taskLog.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+  },
+  clearTasks: () => set({ taskLog: [] }),
   activeJobId: null,
   keyframeJobId: null,
   keyframes: [],
@@ -585,7 +633,7 @@ export const useCanvas = create<CanvasState>((set, get) => ({
       params: { ...DEFAULT_PARAMS, scene: pickRandomScene() }, analysis: null, shots: [], jobs: {}, activeJobId: null,
       keyframeJobId: null, keyframes: [], keyframeSize: null,
       shotVideos: [], timelineView: 'auto', selectedShot: null, wfPatch: {}, wfResults: {}, lastDeleted: null,
-      stageNodeId: null, stageShots: [],
+      stageNodeId: null, stageShots: [], taskLog: [],
     });
   },
 }));

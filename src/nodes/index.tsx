@@ -2239,6 +2239,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const ref2Name = duo ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
   /** 舞台画布：第二张连进来的图是「🎨 背景参考图」（舞台），作为 image2 传给工作流 */
   const bgRef = stage ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
+  /** 右侧任务面板里的节点简称，拼成「镜3 · 舞台」 */
+  const nodeLabelShort = voice ? '口播' : stage ? '舞台' : sceneAct ? '场景×动作'
+    : storyChain === 'pika' ? '故事Pika' : story ? '故事' : duo ? '双人' : pika ? 'Pika6' : '导演台';
+  /** 每镜当前那条任务记录 id：重试会换新的一条，所以按镜号记，提交/失败/完成都往这条上补 */
+  const taskIdRef = useRef<Record<number, string>>({});
+
   /** 舞台画布这套设置每镜到底会做什么：一句话直接显示在界面上，
    *  省得"勾了好几个开关，但不确定到底生效没"。选择组合一改，这行字立刻跟着变。 */
   const stagePlanText = (() => {
@@ -3352,6 +3358,19 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       });
       persist({ shots: list });
 
+      // 右侧任务面板：一开跑就先占一条。放在最前面是因为「没人物参考图」这类
+      // 提交前就失败的情况，也得在面板里留下痕迹，否则只看到镜卡变红、不知道为什么。
+      const taskId = useCanvas.getState().pushTask({
+        label: `镜${shot.n} · ${nodeLabelShort}`,
+        nodeId: nodeId || undefined,
+        engine: videoBackend === 'tela' ? 'tela' : 'comfyui',
+        status: 'running',
+        size: `${params.width}x${params.height}`,
+        seed,
+        seconds: Number(shot.seconds) || 0,
+      });
+      taskIdRef.current[idx] = taskId;
+
       // 双人版：本镜只让选中的人物出镜——把他/她的图作主参考图注入 ref_image_0，另一人不传。
       // 单人/Pika/故事版：主图＝人物参考图（旧单人画布回退到素材区图）。
       // 素材取自该镜自己的绑定快照（拆镜时自动写入、之后可逐镜更换）；空值回退到画布当前素材，
@@ -3683,6 +3702,15 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 拆镜时已经转过一次，这里再走一遍是给「手改过提示词 / 重跑旧镜」兜底，函数本身幂等。
       submitPrompt = vocalize(stageSetOf(submitPrompt));
 
+      // 参数在提示词定稿后才知道齐不齐：这里把「提交了什么」补进任务面板，
+      // 面板上看到的就是真正发给引擎的那一组（参考图张数、帧数、音频段）
+      const framesPerShot = Math.max(73, Math.round((Number(shot.seconds) || 5) * 24));
+      useCanvas.getState().patchTask(taskId, {
+        frames: framesPerShot,
+        refs: [submitImage, submitImage2].filter(Boolean).length,
+        audio: shotAudio ? '原曲片段' : 'none',
+      });
+
       // ── tela 出片：不走 ComfyUI，走本机 serve（Minimax H3 FL2VA + 4 步 turbo）。
       // 参考图内联（data URI）提交，帧数按本镜秒数换算再对齐 17k+5 网格（8 秒＝192 帧正好在网格上）。
       // 代价：tela 的 audio 只接受 forced/generate/none，喂不进原曲 → 口型不跟歌。
@@ -3702,6 +3730,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         });
         setOne(idx, { runId });
         persist({ shots: list });
+        useCanvas.getState().patchTask(taskId, {
+          status: 'queued', jobId: runId, route: 'tela', frames: fr, note: 'tela serve → 异步排队',
+        });
         const deadline = Date.now() + 45 * 60 * 1000;
         for (let k = 0; k < 3000; k++) {
           if (cancelRef.current) throw new Error(STOP);
@@ -3709,7 +3740,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           await sleep(2000);
           let r: Awaited<ReturnType<typeof api.telaRun>>;
           try { r = await api.telaRun(runId); } catch { continue; }
-          if (r.status === 'running') { setOne(idx, { progress: r.progress || 0 }); continue; }
+          if (r.status === 'running') {
+            setOne(idx, { progress: r.progress || 0 });
+            useCanvas.getState().patchTask(taskId, { status: 'running', progress: r.progress || 0 });
+            continue;
+          }
           if (r.status === 'error') throw new Error(r.error || `镜${shot.n} tela 生成失败`);
           const out = r.result;
           if (!out?.url) throw new Error(`镜${shot.n} 没有拿到视频输出`);
@@ -3719,6 +3754,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             url: out.url, name, elapsed: out.elapsed, runId,
           });
           persist({ shots: list });
+          useCanvas.getState().patchTask(taskId, {
+            status: 'done', progress: 1, elapsed: out.elapsed, jobId: runId, note: name,
+          });
           rememberShot(list[idx], { url: out.url, name });
           return;
         }
@@ -3747,6 +3785,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // runId 立刻落盘：刷新/关页后还能靠它接回这一镜
       setOne(idx, { runId });
       persist({ shots: list });
+      useCanvas.getState().patchTask(taskId, {
+        status: 'queued', jobId: runId, route: wfForShot,
+        note: `ComfyUI 工作流 · ${submitImage2 ? (story ? '首尾帧 FLF' : '双图参考') : '单图参考'}`,
+      });
 
       let finished: WorkflowRun | null = null;
       let miss = 0;
@@ -3767,6 +3809,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         if (r.status === 'running') {
           list = list.map((s, i) => (i === idx ? { ...s, progress: r.progress || 0 } : s));
           setShots(list);
+          useCanvas.getState().patchTask(taskId, { status: 'running', progress: r.progress || 0 });
           continue;
         }
         if (r.status === 'error') throw new Error(r.error || `镜${shot.n} 生成失败`);
@@ -3783,6 +3826,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         url: primary.url, name: primary.name, elapsed: finished.elapsed, runId: finished.id,
       });
       persist({ shots: list });
+      useCanvas.getState().patchTask(taskId, {
+        status: 'done', progress: 1, elapsed: finished.elapsed, jobId: finished.id, note: primary.name,
+      });
       rememberShot(list[idx], primary);
     };
 
@@ -3824,6 +3870,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             // 记下尝试次数（runOnce 据此换种子），并把上次的失败原因挂在 running 状态上
             setOne(idx, { status: 'running', progress: 0, error: msg, tries: attempt });
             persist({ shots: list });
+            // 面板上这条也标成错误（不删，留着重试历史一眼能看见失败原因）
+            const tid = taskIdRef.current[idx];
+            if (tid) useCanvas.getState().patchTask(tid, { status: 'error', error: msg, progress: 0 });
           },
           shouldStop: () => cancelRef.current,
         });
@@ -3842,6 +3891,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             : `生成失败，已跳过：${lastMsg}`,
         });
         persist({ shots: list });
+        {
+          const tid = taskIdRef.current[idx];
+          if (tid) useCanvas.getState().patchTask(tid, { status: 'error', error: lastMsg, progress: 0 });
+        }
         // 连着三镜都出不来，基本可以判定是 ComfyUI/服务端挂了，继续跳只会把整首歌都废掉
         if (consecSkip >= 3) {
           const nextN = list.slice(idx + 1).find((s) => s.status !== 'done')?.n;

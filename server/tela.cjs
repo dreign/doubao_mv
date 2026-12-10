@@ -306,7 +306,11 @@ async function statusAsync() {
   st.steps = DEFAULTS.steps;
   st.lora = DEFAULTS.lora;
   const h = await healthOnce();
-  if (h) st.serve = { up: true, version: h.version || null, gpu: h.gpu || null, vram: h.vram || null, queue: h.queue ?? h.queued ?? null };
+  if (h) st.serve = {
+    up: true, version: h.version || null, gpu: h.gpu || null, vram: h.vram || null,
+    // 右侧面板要能看出「有一镜在跑 / 后面排了几镜」：tela /health 的字段名是 jobs_*
+    busy: h.jobs_in_progress ?? null, queue: h.jobs_queued ?? null,
+  };
   else st.serve = { up: false };
   return st;
 }

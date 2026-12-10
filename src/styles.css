@@ -86,6 +86,32 @@ select { min-width: 110px; }
 .env-list > div { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 12px; }
 .env-list b { text-align: right; }
 
+/* 右侧「任务信息」：每条＝一次提交 */
+.tasklist { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.taskrow {
+  border: 1px solid var(--line); border-left: 3px solid #94a3b8; border-radius: 6px;
+  padding: 6px 8px; background: var(--panel); font-size: 11px; line-height: 1.5;
+}
+.taskrow.st-running { border-left-color: #f59e0b; }
+.taskrow.st-done { border-left-color: #22c55e; }
+.taskrow.st-error { border-left-color: #ef4444; background: #fef2f2; }
+.taskrow-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.taskrow-head b { font-size: 12px; }
+.task-engine { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
+.task-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 3px; color: var(--muted); font-size: 10.5px; }
+.task-id {
+  display: block; margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: 10.5px/1.4 Consolas, "Courier New", monospace; color: #6366f1; text-align: left;
+  word-break: break-all; user-select: text;
+}
+.task-id:hover { text-decoration: underline; }
+.task-note { margin-top: 3px; color: var(--muted); font-size: 10.5px; word-break: break-all; }
+.task-error {
+  margin-top: 4px; padding: 4px 6px; border-radius: 4px; background: #fee2e2; color: #b91c1c;
+  font: 10.5px/1.45 Consolas, "Courier New", monospace; word-break: break-all;
+  max-height: 96px; overflow: auto; user-select: text;
+}
+
 .timeline { height: 146px; flex: none; background: var(--panel); border-top: 1px solid var(--line); padding: 8px 16px; }
 .timeline-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .timeline-title { font-weight: 700; font-size: 12px; }
