@@ -113,6 +113,8 @@ export interface WorkflowInfo {
     seed: WorkflowSlot[];
     width: WorkflowSlot[];
     height: WorkflowSlot[];
+    /** 帧数槽：可能落在生成节点上，也可能落在上游的「秒数」Primitive 上（viaMath） */
+    frames?: WorkflowSlot[];
   };
 }
 

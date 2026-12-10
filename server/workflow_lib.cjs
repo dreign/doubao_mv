@@ -28,6 +28,8 @@ const SKIP_TYPES = new Set([
 ]);
 const SEED_CONTROL = new Set(['fixed', 'increment', 'decrement', 'randomize']);
 const WIDGET_TYPES = new Set(['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO']);
+// 新版节点的下拉框类型（SaveVideo 的 format/codec 就是这种），本质仍是 widget，不能当“必须连线”的插槽跳过
+const DYNAMIC_COMBO = /^COMFY_(DYNAMIC)?COMBO/i;
 const IMAGE_LOADERS = new Set(['LoadImage', 'LoadImageMask', 'ImageLoad']);
 const AUDIO_LOADERS = new Set(['LoadAudio']);
 /** 动作迁移用的视频加载器：VHS_LoadVideo 的 video 是动态 COMBO（列出 input 目录里的视频） */
@@ -69,10 +71,11 @@ function specsFor(cls, oi) {
     for (const [name, spec] of Object.entries((def.input || {})[group] || {})) {
       const t = spec[0];
       const opts = spec[1] || {};
-      const isCombo = Array.isArray(t) || t === 'COMBO';
+      const isCombo = Array.isArray(t) || t === 'COMBO' || DYNAMIC_COMBO.test(String(t));
       specs.push({
         name,
         type: isCombo ? 'COMBO' : t,
+        required: group === 'required',
         options: Array.isArray(t) ? t : undefined,
         socketOnly: opts.forceInput === true || (!isCombo && !WIDGET_TYPES.has(t)),
         default: opts.default,
@@ -111,15 +114,49 @@ function readWidgets(node, specs) {
 
 /** 从 UI 工作流 JSON 里识别可绑定的槽位（图片/音频/视频/提示词/种子/宽高） */
 function detectSlots(wf, oi) {
-  const slots = { image: [], audio: [], video: [], prompt: [], seed: [], width: [], height: [], classes: [], missing: new Set() };
+  const slots = { image: [], audio: [], video: [], prompt: [], seed: [], width: [], height: [], frames: [], classes: [], missing: new Set() };
+  const links = new Map();
+  for (const l of wf.links || []) links.set(l[0], [l[1], l[2]]);
+  const nodeById = new Map((wf.nodes || []).map((x) => [String(x.id), x]));
+  // 宽/高/帧数常被接成「Primitive → 生成节点」或「Primitive(秒) → 数学表达式 → 帧数」的链，
+  // 直接改生成节点的 widget 是无效的，要顺着连线找到那个纯数值节点改它的 value。
+  const traceNum = (selfNode, inputName) => {
+    const inp = (selfNode.inputs || []).find((i) => i.name === inputName);
+    if (!inp || (!inp.link && inp.link !== 0)) return null;
+    let src = links.get(inp.link);
+    let viaMath = false;
+    for (let hop = 0; hop < 3 && src; hop++) {
+      const nd = nodeById.get(String(src[0]));
+      if (!nd) return null;
+      if (/Primitive(Int|Float|Number|String)/.test(nd.type)) return { node: String(nd.id), viaMath };
+      if (/MathExpression|Calculate|ComfyMath/i.test(nd.type)) viaMath = true;
+      const next = (nd.inputs || []).find((i) => i.link || i.link === 0);
+      src = next ? links.get(next.link) : null;
+    }
+    return null;
+  };
+  const pad = (kind, selfNode, inputName) => {
+    const hit = traceNum(selfNode, inputName);
+    if (hit) slots[kind].push({ node: hit.node, input: 'value', viaMath: hit.viaMath, via: `${selfNode.id}.${inputName}` });
+    else slots[kind].push({ node: String(selfNode.id), input: inputName });
+  };
   for (const n of wf.nodes || []) {
     if (SKIP_TYPES.has(n.type)) continue;
     if (n.mode === 4 || n.mode === 2) continue;
     slots.classes.push(n.type);
     const specs = specsFor(n.type, oi);
     if (!specs) { slots.missing.add(n.type); continue; }
+    // 已经连了线的输入不是「可填槽」：值由上游节点决定，写进去只会和连线打架
+    const wired = new Set();
+    for (const inp of n.inputs || []) if (inp.link || inp.link === 0) wired.add(inp.name);
     for (const s of specs) {
       if (s.socketOnly) continue;
+      if (wired.has(s.name)) {
+        if (s.name === 'width') pad('width', n, 'width');
+        else if (s.name === 'height') pad('height', n, 'height');
+        else if (s.name === 'length') pad('frames', n, 'length');
+        continue;
+      }
       if (IMAGE_LOADERS.has(n.type) && s.name === 'image') slots.image.push({ node: String(n.id), input: 'image' });
       else if (AUDIO_LOADERS.has(n.type) && (s.name === 'audio' || s.name === 'file')) slots.audio.push({ node: String(n.id), input: s.name });
       else if (VIDEO_LOADERS.has(n.type) && (s.name === 'video' || s.name === 'file')) slots.video.push({ node: String(n.id), input: s.name });
@@ -127,12 +164,13 @@ function detectSlots(wf, oi) {
       else if (s.name === 'seed' || s.name === 'noise_seed') slots.seed.push({ node: String(n.id), input: s.name });
       else if (s.name === 'width') slots.width.push({ node: String(n.id), input: 'width' });
       else if (s.name === 'height') slots.height.push({ node: String(n.id), input: 'height' });
+      else if (s.name === 'length') slots.frames.push({ node: String(n.id), input: 'length' });
     }
   }
   return {
     slots: {
       image: slots.image, audio: slots.audio, video: slots.video, prompt: slots.prompt,
-      seed: slots.seed, width: slots.width, height: slots.height,
+      seed: slots.seed, width: slots.width, height: slots.height, frames: slots.frames,
     },
     classes: [...new Set(slots.classes)],
     missing: [...slots.missing],
@@ -222,19 +260,28 @@ function describeNodes(wf, oi) {
  * @param oi  ComfyUI /object_info
  * @param patch { nodeId: { inputName: value } } 直接覆盖 API 侧输入
  */
-function toApiPrompt(wf, oi, patch = {}) {
+function toApiPrompt(wf, oi, patch = {}, opts = {}) {
   const links = new Map();
   for (const l of wf.links || []) links.set(l[0], [l[1], l[2]]);
 
   const prompt = {};
   const skipped = [];
   const missing = new Set();
+  const filled = [];
+  // 被扔掉（未安装类 / 静音 / 旁路）的节点：它们下游的连线必须一起摘掉，
+  // 否则 API prompt 里留着一个指向不存在节点的 link，ComfyUI 会在校验阶段直接 400。
+  const dropped = [];
 
   for (const n of wf.nodes || []) {
     if (SKIP_TYPES.has(n.type)) continue;
-    if (n.mode === 4 || n.mode === 2) { skipped.push(`${n.id}:${n.type}`); continue; }
+    // 没传音频：工作流里加载音频的节点就是死的（默认文件名多半不在 input 目录里，会卡校验）
+    if (opts.noAudio && /^VHS_LoadAudio|^VHS_LoadAudioUpload|^LoadAudio$|^LoadAudioUpload$/i.test(n.type)) {
+      dropped.push({ id: String(n.id), type: n.type });
+      continue;
+    }
+    if (n.mode === 4 || n.mode === 2) { skipped.push(`${n.id}:${n.type}`); dropped.push({ id: String(n.id), type: n.type }); continue; }
     const specs = specsFor(n.type, oi);
-    if (!specs) { missing.add(n.type); continue; }
+    if (!specs) { missing.add(n.type); dropped.push({ id: String(n.id), type: n.type }); continue; }
 
     const inputs = readWidgets(n, specs);
 
@@ -244,11 +291,52 @@ function toApiPrompt(wf, oi, patch = {}) {
       if (src) inputs[inp.name] = [String(src[0]), src[1]];
     }
 
+    // 必选 widget 没读到值就补默认：前端保存的工作流常常少存几个值，
+    // 缺一个 format/codec 就会让整次提交在最后一步崩掉。
+    for (const s of specs) {
+      if (s.socketOnly || (s.name in inputs) || !s.required) continue;
+      if (s.default !== undefined) inputs[s.name] = s.default;
+      else if (Array.isArray(s.options) && s.options.length) inputs[s.name] = s.options[0];
+      else continue;
+      filled.push(`#${n.id}.${s.name}`);
+    }
+
     if (patch[String(n.id)]) Object.assign(inputs, patch[String(n.id)]);
     prompt[String(n.id)] = { class_type: n.type, inputs, _meta: { title: n.title || n.type } };
   }
 
-  return { prompt, skipped, missing: [...missing] };
+  // 级联摘除：必选输入的来源节点已经被摘 → 这个节点也跑不起来（典型是音频链 LoadAudio→AudioCrop→GetLength）
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const n of wf.nodes || []) {
+      const id = String(n.id);
+      if (!prompt[id]) continue;
+      const specs = specsFor(n.type, oi) || [];
+      const dead = (n.inputs || []).some((inp) => {
+        if (!(inp.link || inp.link === 0)) return false;
+        const spec = specs.find((s) => s.name === inp.name);
+        if (!spec || !spec.required) return false;
+        const src = links.get(inp.link);
+        return !src || !prompt[String(src[0])];
+      });
+      if (dead) { dropped.push({ id, type: n.type }); delete prompt[id]; grew = true; }
+    }
+  }
+
+  // 摘掉悬空输入：凡是指向「已不在 prompt 里」的节点，一律删除该输入（可选输入会退回默认值）
+  const cutFrom = [];
+  for (const [id, node] of Object.entries(prompt)) {
+    for (const [name, v] of Object.entries(node.inputs || {})) {
+      if (!Array.isArray(v) || v.length !== 2) continue;
+      const src = String(v[0]);
+      if (prompt[src]) continue;
+      delete node.inputs[name];
+      cutFrom.push(`#${id}.${name}←#${src}`);
+    }
+  }
+
+  return { prompt, skipped, missing: [...missing], dropped, cutFrom, filled };
 }
 
 // ---------------------------------------------------------------- ComfyUI HTTP
@@ -269,11 +357,33 @@ async function objectInfo(force = false) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function copyToComfyInput(srcPath) {
+/**
+ * 把本地文件送进 ComfyUI 的 input 目录。
+ * 优先走 /upload/image（由 ComfyUI 自己写盘，input 目录可以是任意启动参数指定的位置）；
+ * 只有接口失败才退回本地拷贝。
+ */
+async function copyToComfyInput(srcPath) {
   const base = path.basename(srcPath).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const dest = path.join(COMFY_INPUT, `wf_${Date.now().toString(36)}_${base}`);
-  fs.copyFileSync(srcPath, dest);
-  return path.basename(dest);
+  const name = `wf_${Date.now().toString(36)}_${base}`;
+  try {
+    const buf = fs.readFileSync(srcPath);
+    const form = new FormData();
+    form.append('image', new Blob([buf]), name);
+    form.append('overwrite', 'true');
+    form.append('type', 'input');
+    const r = await fetch(COMFY_URL + '/upload/image', {
+      method: 'POST', body: form, signal: AbortSignal.timeout(60000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j = await r.json();
+    if (j && j.name) return j.subfolder ? `${j.subfolder}/${j.name}` : j.name;
+    throw new Error('返回里没有 name');
+  } catch (e) {
+    console.warn(`[workflow] 上传到 ComfyUI 失败（${e.message}），改为本地拷贝到 ${COMFY_INPUT}`);
+    const dest = path.join(COMFY_INPUT, name);
+    fs.copyFileSync(srcPath, dest);
+    return path.basename(dest);
+  }
 }
 
 /**
@@ -343,7 +453,7 @@ function createRunStore(baseDir) {
 function startRun(opts) {
   const {
     workflows, runStore, outputsDir, workflowId,
-    image, image2, image2Twice, audio, video, prompt, seed, width, height, patch, outputName, refImageSize, ttlSeconds = 3600,
+    image, image2, image2Twice, audio, video, prompt, seed, width, height, frames, patch, outputName, refImageSize, ttlSeconds = 3600,
   } = opts;
 
   const wf = workflows.find((w) => w.id === workflowId);
@@ -382,27 +492,30 @@ function startRun(opts) {
         overrides[node] = { ...(overrides[node] || {}), [input]: value };
       };
       // 参考图：按槽位顺序分配（不再把同一张图填满所有 LoadImage）
+      // 参考图：按槽位顺序分配；图比槽位少时，多出来的槽位用第一张图占位
+      // （工作流自带的默认图多半不在 ComfyUI 的 input 目录里，留着就会整条提交被 400 打回）
       const pics = [image, image2, image2Twice ? image2 : null].filter((p) => typeof p === 'string' && p && fs.existsSync(p));
-      const picNames = pics.map(copyToComfyInput);
+      const picNames = await Promise.all(pics.map(copyToComfyInput));
       detected.slots.image.forEach((s, i) => {
-        if (picNames[i]) put(s.node, s.input, picNames[i]);
+        const name = picNames[i] || picNames[0];
+        if (name) put(s.node, s.input, name);
       });
       if (picNames.length) {
         log(`参考图 → ${picNames.join(', ')}`);
         const spare = detected.slots.image.length - picNames.length;
-        if (spare > 0) log(`另外 ${spare} 个 LoadImage 槽位保留工作流默认图`);
+        if (spare > 0) log(`另有 ${spare} 个 LoadImage 槽位用第 1 张图占位（工作流默认图不保证存在）`);
       }
       // 图比槽位多：多出来的图在 API prompt 生成后接到 ref_images 端口（同一张图可重复注入以加权）
       const extraPics = picNames.length > detected.slots.image.length
         ? picNames.slice(detected.slots.image.length)
         : [];
       if (audio && detected.slots.audio.length && fs.existsSync(audio)) {
-        const name = copyToComfyInput(audio);
+        const name = await copyToComfyInput(audio);
         detected.slots.audio.forEach((s) => put(s.node, s.input, name));
         log(`音频 → ${name}`);
       }
       if (video && detected.slots.video.length && fs.existsSync(video)) {
-        const name = copyToComfyInput(video);
+        const name = await copyToComfyInput(video);
         // VHS_LoadVideo 的 video 是列出 input 目录的动态 COMBO，新拷进去的文件要刷新定义
         oi = await objectInfo(true);
         detected.slots.video.forEach((s) => put(s.node, s.input, name));
@@ -420,6 +533,17 @@ function startRun(opts) {
         const v = Number(k === 'width' ? width : height);
         if (Number.isFinite(v) && v > 0) list.forEach((s) => put(s.node, s.input, Math.floor(v)));
       }
+      if (Number.isFinite(Number(frames)) && Number(frames) > 0 && detected.slots.frames && detected.slots.frames.length) {
+        const want = Math.floor(Number(frames));
+        let wrote = 0;
+        detected.slots.frames.forEach((s) => {
+          // 帧数如果是从「秒数 → 数学表达式」算出来的，就只能写秒，写帧会被再乘一次 24
+          const v = s.viaMath ? Math.round((want / 24) * 100) / 100 : want;
+          put(s.node, s.input, s.viaMath ? v : Math.floor(v));
+          wrote++;
+        });
+        if (wrote) log(`帧数 → ${want}${detected.slots.frames.some((s) => s.viaMath) ? '（按秒数写入上游）' : ''}`);
+      }
       if (patch && typeof patch === 'object') {
         for (const [node, inputs] of Object.entries(patch)) {
           if (inputs && typeof inputs === 'object') overrides[node] = { ...(overrides[node] || {}), ...inputs };
@@ -429,10 +553,29 @@ function startRun(opts) {
       }
 
       setStage('转换工作流', 0.08);
-      const { prompt: apiPrompt, missing } = toApiPrompt(ui, oi, overrides);
+      const { prompt: apiPrompt, missing, dropped, cutFrom, filled } = toApiPrompt(ui, oi, overrides, { noAudio: !audio });
       const nodeCount = Object.keys(apiPrompt).length;
       if (!nodeCount) throw new Error('工作流转换后没有可执行节点');
       log(`已转换 ${nodeCount} 个节点${missing.length ? `，跳过未安装类：${missing.join(',')}` : ''}`);
+      if (filled.length) log(`补默认值 ${filled.length} 项：${filled.slice(0, 6).join('，')}${filled.length > 6 ? ' …' : ''}`);
+      if (cutFrom.length) {
+        log(`✂ 断开悬空连线 ${cutFrom.length} 处：${cutFrom.slice(0, 6).join('，')}${cutFrom.length > 6 ? ' …' : ''}`);
+      }
+      const realDropped = dropped.filter((d) => !/^Label \(|^Note$|^MarkdownNote$|^Reroute$/i.test(d.type));
+      if (realDropped.length) {
+        const kinds = realDropped.map((d) => `#${d.id} ${d.type}`).join('、');
+        log(`⚠ 这些节点本机没装，已连同下游一起摘除：${kinds}（相关功能会降级，例如没有音轨/口型）`);
+      }
+      // 摘完之后一个输出节点都不剩 = 这条工作流的生成链断在本机没装的节点上，
+      // 提前把话说清楚，别等 ComfyUI 回一句 "Prompt has no outputs"
+      const OUT_TYPES = /^(SaveImage|PreviewImage|VHS_VideoCombine|SaveVideo|SaveWEBM|SaveAnimatedWEBP|SaveAudio|SaveAudioMP3|H3SaveVideo|MiniMaxH3EasyOutput|VHS_VideoCombine)$/;
+      const hasOut = Object.values(apiPrompt).some((n) => OUT_TYPES.test(n.class_type));
+      if (!hasOut) {
+        const who = missing.length
+          ? missing.join('、')
+          : ([...new Set(realDropped.map((d) => d.type))].join('、') || '关键节点');
+        throw new Error(`这条工作流在本机跑不起来：缺 ${who}，生成链断在这里（剩下的节点没有一个能出片）。换一条能跑的工作流，例如 video_pika_h3_flex_ref2va（参考图）或 minimax_img_flf_video（首尾帧）。`);
+      }
 
       // 参考图保真档位：H3 ref2v 的 ref_image_size 只有 match / max（max 短边 2048，更保真但更慢）
       if ((refImageSize === 'max' || refImageSize === 'match')) {
@@ -505,12 +648,30 @@ function startRun(opts) {
       fs.mkdirSync(outputsDir, { recursive: true });
       const saved = [];
       for (const f of files) {
-        const src = path.join(COMFY_OUTPUT, f.subfolder || '', f.filename);
-        if (!fs.existsSync(src)) { log(`⚠ 找不到输出文件：${src}`); continue; }
         const ext = path.extname(f.filename) || '.png';
         const base = (outputName || wf.name).replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]/g, '_').slice(0, 60) || 'workflow';
         const dest = path.join(outputsDir, `${base}_${runId.slice(-6)}${ext}`);
-        fs.copyFileSync(src, dest);
+        // 优先让 ComfyUI 自己把文件吐出来（输出目录可以是任意启动参数指定的位置），
+        // 拉取失败才退回本地 output 目录拷贝。
+        let got = false;
+        try {
+          const qs = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || '', type: f.type || 'output' });
+          const r = await fetch(`${COMFY_URL}/view?${qs}`, { signal: AbortSignal.timeout(180000) });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length < 1024) throw new Error(`文件太小 ${buf.length}B`);
+          fs.writeFileSync(dest, buf);
+          got = true;
+        } catch (e) {
+          const src = path.join(COMFY_OUTPUT, f.subfolder || '', f.filename);
+          if (!fs.existsSync(src)) {
+            log(`⚠ 取不到输出文件：${f.filename}（/view ${e.message}；本地 ${src} 也不存在）`);
+            continue;
+          }
+          fs.copyFileSync(src, dest);
+          got = true;
+        }
+        if (!got) continue;
         saved.push({ name: path.basename(dest), url: `/media/outputs/${encodeURIComponent(path.basename(dest))}` });
         log(`输出 → ${path.basename(dest)}`);
       }

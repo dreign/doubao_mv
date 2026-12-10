@@ -76,6 +76,8 @@ export const api = {
     workflowId: string; image?: string | null; image2?: string | null; audio?: string | null;
     video?: string | null;
     prompt?: string; seed?: number; width?: number; height?: number;
+    /** 本镜帧数（按秒数 ×24 已对齐 17k+5）；工作流里的 length/秒数槽会自动落值 */
+    frames?: number;
     patch?: Record<string, Record<string, unknown>> | null; outputName?: string;
     /** 把 image2 再注入一次（ref_image_2），提高背景/舞台参考权重 */
     image2Twice?: boolean;

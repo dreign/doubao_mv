@@ -1598,7 +1598,7 @@ export function WorkflowNode() {
           style={{ flex: 1, minWidth: 0 }} disabled={loading}>
           {!workflows.length && <option value="">{loading ? '扫描中…' : '未找到工作流'}</option>}
           {workflows.map((w) => (
-            <option key={w.id} value={w.id}>{w.name}{w.readable ? '' : '（无法解析）'}</option>
+            <option key={w.id} value={w.id}>{w.name}{w.missing?.length ? ' ⚠ 缺节点' : ''}{w.readable ? '' : '（无法解析）'}</option>
           ))}
         </select>
         <button className="btn" title="重新扫描 workflows 目录与节点参数" onClick={rescan}>↻</button>
@@ -1608,6 +1608,12 @@ export function WorkflowNode() {
         <div className="muted tiny-text mt8">
           {wf.nodes} 个节点 · 更新 {stamp(wf.mtime)}
           {wf.missing.length ? ` · ⚠ 缺少插件：${wf.missing.slice(0, 3).join(', ')}` : ''}
+        </div>
+      )}
+      {wf && wf.missing.length > 0 && (
+        <div className="err tiny-text">
+          ⚠ 这条工作流本机缺 {wf.missing.slice(0, 2).join('、')}，提交会被 ComfyUI 校验直接打回。
+          能跑的两条：<b>video_pika_h3_flex_ref2va</b>（参考图生视频）、<b>minimax_img_flf_video</b>（首尾帧）。
         </div>
       )}
 
@@ -2012,8 +2018,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const allNodes = useCanvas((s) => s.nodes);
 
   // 舞台画布：pi-H3 4 步链（4 步 DWD 适配器），故事概要不再是输入，每镜由「运镜 + 偶发舞蹈动作 + 偶发道具」拼成
-  const storyWfId = storyChain === 'pika' ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot+piH3-DWD2';
-  const workflowId = String(nodeData?.workflowId || (stage || voice ? 'Minimax+H3+bot+Pika6' : story ? storyWfId : (pika || sceneAct) ? 'Minimax+H3+bot+Pika6' : 'Minimax+H3+bot'));
+  // 2026-12：本机缺 VRGDG_MiniMaxH3AudioDrive，旧的 Minimax+H3+bot* / FLF+Pika6 系列会在校验阶段直接 400，
+  // 默认改成全节点齐备的两条：参考图生视频（video_pika_h3_flex_ref2va）、首尾帧（minimax_img_flf_video）
+  const DEFAULT_R2V = 'video_pika_h3_flex_ref2va';
+  const DEFAULT_FLF = 'minimax_img_flf_video';
+  const storyWfId = storyChain === 'pika' ? DEFAULT_R2V : 'Minimax+H3+bot+piH3-DWD2';
+  const workflowId = String(nodeData?.workflowId || (stage || voice ? DEFAULT_R2V : story ? storyWfId : (pika || sceneAct) ? DEFAULT_R2V : DEFAULT_R2V));
   /** 产物前缀：两个故事画布、场景×动作画布、舞台画布、口播画布分开，互不覆盖 */
   const storyPrefix = voice ? 'voicestage' : stage ? 'stagecanvas' : storyChain === 'pika' ? 'storypika' : storyChain === 'pi' ? 'storypi' : sceneAct ? 'sceneact' : 'storystage';
   /** story / sceneAct / stage / voice 都走「每镜一段文字写进 {story}」的路径，只是文字来源不同 */
@@ -3765,7 +3775,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
       // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
       // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
-      const wfForShot = (story && submitImage2) ? 'Minimax+H3+FLF+Pika6' : workflowId;
+      // 首尾帧交给 minimax_img_flf_video（两个 LoadImage 正好放首帧、尾帧）
+      const wfForShot = (story && submitImage2) ? DEFAULT_FLF : workflowId;
       const { runId } = await api.runWorkflow({
         workflowId: wfForShot,
         image: submitImage,
@@ -3775,6 +3786,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         seed,
         width: params.width,
         height: params.height,
+        frames: framesPerShot,
         patch: patchFor({ ...shot, seed }),
         // 双注入只在「没烧图、且图2 真的会提交」时才成立：烧了图就没有 image2 可注入，
         // 造景兜底里图2 也可能被摘掉（仙境来源），这两种情况都不能再让服务端重复注入
@@ -4356,7 +4368,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               <b>🎞 首尾帧出片</b>（动线 + 运镜 → 首帧/尾帧两张图 → FL2VA）
               <span className="muted tiny-text" style={{ display: 'block', marginTop: 2 }}>
                 每镜多两步：Qwen 生 1080P 空背景（约 30~60 秒）→ 同一个人按「首帧站位 / 尾帧站位」合成两次。
-                链换成 <b>Minimax+H3+FLF+Pika6</b>（fl2va 模型 + Pika LoRA + 源音频驱动口型）。
+                链换成 <b>minimax_img_flf_video</b>（两个 LoadImage 分别放首帧、尾帧，H3 fl2va 插值）。
               </span>
             </span>
           </label>

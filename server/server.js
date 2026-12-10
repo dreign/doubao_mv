@@ -52,7 +52,7 @@ async function listWorkflowOptions(force = false) {
     const base = {
       id: w.id, name: w.name, file: w.file, dir: w.dir,
       mtime: w.mtime, size: w.size, nodes: 0, classes: [], missing: [],
-      slots: { image: [], audio: [], prompt: [], seed: [], width: [], height: [] },
+      slots: { image: [], audio: [], prompt: [], seed: [], width: [], height: [], frames: [] },
       readable: true, error: '',
     };
     try {
@@ -259,7 +259,7 @@ async function api(req, res, url) {
         workflowId: b.workflowId,
         image: b.image || null, image2: b.image2 || null, audio: b.audio || null, video: b.video || null,
         prompt: b.prompt || '', seed: Number(b.seed),
-        width: Number(b.width) || 0, height: Number(b.height) || 0,
+        width: Number(b.width) || 0, height: Number(b.height) || 0, frames: Number(b.frames) || 0,
         patch: b.patch || null, outputName: b.outputName || '',
         image2Twice: !!b.image2Twice, refImageSize: b.refImageSize || null,
       });
