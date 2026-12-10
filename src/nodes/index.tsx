@@ -2110,8 +2110,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [videoBackend, setVideoBackend] = useState<'tela' | 'h3'>(
     nodeData?.videoBackend === 'h3' ? 'h3' : 'tela',
   );
-  // 背景合成：先把人物贴进背景舞台再生成（H3 ref2v 不会照抄图2 的场景，这是唯一稳的办法）
-  const [stageComposite, setStageComposite] = useState(nodeData?.stageComposite !== false);
+  // 「背景合成」不再是独立开关：它就是「锁景」在「我的背景图」这条来源上的实现，
+  // 由 stageMode 派生。旧节点里写回的 stageComposite 继续跟着同步，老逻辑照旧可读。
   /** 保留原图道具（麦架 / 支架麦 / 乐器架）：素材自带独立立杆时，抠像模型会把它当背景剔掉，
    *  勾上就改成「整图贴入」，支架一定在；代价是原图底色会带一点进画面，只适合棚拍纯色底。 */
   const [stageKeepProps, setStageKeepProps] = useState(nodeData?.stageKeepProps === true);
@@ -2138,10 +2138,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     return Array.isArray(v) && v.length ? v.filter((x) => STAGE_CAMERAS.includes(x)) : [...STAGE_CAMERAS];
   });
   /** 景模式（应用到舞台画布 / 场景×动作画布）：
-   *  - prompt（语词造景，默认）：不出空背景、不合成，场景只写进提示词，模型每镜自己搭；
-   *  - plate（像素锁景）：先把场景落成一张 1080P 空背景图，再把人物合成进去，场地由像素锁定。 */
-  const [stageMode, setStageMode] = useState<'prompt' | 'plate'>(nodeData?.stageMode === 'plate' ? 'plate' : 'prompt');
+   *  - prompt（造景）：不出空背景、不合成，场景只写进提示词，模型每镜自己搭；
+   *  - plate（锁景）：先把场地落成一张 1080P 空背景图（或直接用「我的背景图」），
+   *    再把人物合成进去，场地由像素锁定。
+   *  迁移：老节点没有 stageMode 字段时按 stageComposite 还原——以前 composite=false 实际就是造景，
+   *  composite 默认 true 实际就是合成。这样升级后行为不变，界面文案也终于和实际一致。 */
+  const [stageMode, setStageMode] = useState<'prompt' | 'plate'>(() => {
+    if (nodeData?.stageMode === 'plate' || nodeData?.stageMode === 'prompt') return nodeData.stageMode;
+    return nodeData?.stageComposite === false ? 'prompt' : 'plate';
+  });
   const [sceneMode, setSceneMode] = useState<'prompt' | 'plate'>(nodeData?.sceneMode === 'plate' ? 'plate' : 'prompt');
+  /** 是否把场地烧进像素（＝锁景）。老的 3358 / 3706 两处都用这个名字，这里统一成派生量 */
+  const stageComposite = stageMode === 'plate';
   /** 演唱形式：solo＝单人；duet＝双人对唱（一左一右、各分一个动作）；chorus＝双人合唱（并肩同向、同时开口）。
    *  双人时图1 需传一张两人并排的素材，景别压到中全景为主（近景必然裁掉一个人）。
    *  旧画布的 stageDuet/sceneDuet 布尔按 duet 兼容读入。 */
@@ -2231,6 +2239,28 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const ref2Name = duo ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
   /** 舞台画布：第二张连进来的图是「🎨 背景参考图」（舞台），作为 image2 传给工作流 */
   const bgRef = stage ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
+  /** 舞台画布这套设置每镜到底会做什么：一句话直接显示在界面上，
+   *  省得"勾了好几个开关，但不确定到底生效没"。选择组合一改，这行字立刻跟着变。 */
+  const stagePlanText = (() => {
+    if (!stage) return '';
+    const bgName = stageBgMode === 'ref' ? '你的背景图'
+      : stageBgMode === 'wangyue' ? '望月仙境空景'
+        : stageBgMode === 'juwu' ? '巨物仙境空景' : '融合仙境空景';
+    if (stageMode === 'prompt') {
+      if (stageBgMode === 'ref') {
+        return bgRef
+          ? '只提交人物图，场地写进提示词；我的背景图这时只作参考对象、不进像素——想让它真上镜，点「📷 锁景」'
+          : '只提交人物图，场地写进提示词（还没连「🎨 背景参考图」，等于自由造景）';
+      }
+      return `只提交人物图，${bgName}的场景句写进提示词；不烧图、不合成，同一场地跨镜会略有差异`;
+    }
+    if (stageBgMode === 'ref') {
+      return bgRef
+        ? '抠像 → 贴进你的背景图 → 只提交这张合成图（首跑多 10~30 秒，同素材自动缓存）'
+        : '选了锁景但还没连「🎨 背景参考图」：这一镜会退回只写提示词，先连上背景图再跑';
+    }
+    return '按模板现拼场景句 → Qwen 出一张 1080P 空景（约 30~90 秒/新场景，同句有缓存）→ 抠像合成 → 只提交合成图';
+  })();
   const bgRefName = stage ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
   /** 口播画布：第二张连进来的图是「📦 产品参考图」，只喂产品特写镜 */
   const prodRef = voice ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
@@ -3399,25 +3429,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? submitPrompt.replace(/One continuous take/i, `${VOICE_PRODUCT_BEAT} One continuous take`)
           : `${submitPrompt} ${VOICE_PRODUCT_BEAT}`;
       }
-      // 语词造景：不出空背景图、不合成，场景只写进提示词，交给 H3 自己搭。
-      // 四种背景模式各有自己的场景词：ref 用通用舞台句，望月/巨物/融合用各自库里的当前镜场景句。
-      if (stage && stageMode === 'prompt' && submitImage === mainImage) {
-        let sceneText = STAGE_PLAIN_SCENE;
-        if (stageBgMode === 'wangyue') {
-          sceneText = buildWangyueSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.wkSceneId || undefined).text;
-        } else if (stageBgMode === 'juwu') {
-          sceneText = buildJuwuSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.jwSceneId || undefined).text;
-        } else if (stageBgMode === 'fuse') {
-          sceneText = buildFusionSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.fuMainId || undefined, fuseMix).text;
-        }
-        submitImage = mainImage;
-        // 造景只给一张人物图：第二张图会让模型改写场地（这也是锁景存在的理由）
-        submitImage2 = null;
-        submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_SCENE
-          .replace(/\{scene\}/g, stageSceneTextOf(stageBgMode, sceneText))
-          .replace(/\{story\}/g, shot.story || '')
-          .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
-      }
+      // 语词造景（兜底）已移到所有合成分支之后，见下面「没烧成图就退回写词」。
 
       if (stage && stageMode === 'plate' && stageBgMode === 'wangyue') {
         // 望月仙境：场景句 → 先出一张空景图（Qwen2.1-Turbo，1080P）→ 把人物抠出来合成进去 → 再交给视频模型。
@@ -3564,6 +3576,29 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           persist({ shots: list });
         }
       }
+      // 没烧成图就退回写词：不管是选了「造景」，还是选了「锁景」但没连背景图 / 合成失败，
+      // 只要最终提交的还是原人物图，就必须把场地写进提示词——否则这一镜连场地描述都会丢。
+      // 判据用「实际有没有烧图」（submitImage 变没变），不用用户选的模式，这样任何降级路径都不会漏。
+      // 四种背景来源各有自己的场景词：ref 用通用舞台句，望月 / 巨物 / 融合用各自库里的当前镜场景句。
+      if (stage && submitImage === mainImage && submitPrompt === shot.prompt) {
+        let sceneText = STAGE_PLAIN_SCENE;
+        if (stageBgMode === 'wangyue') {
+          sceneText = buildWangyueSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.wkSceneId || undefined).text;
+        } else if (stageBgMode === 'juwu') {
+          sceneText = buildJuwuSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.jwSceneId || undefined).text;
+        } else if (stageBgMode === 'fuse') {
+          sceneText = buildFusionSceneAvoid(seed + idx * 7919 + shot.n * 131, shot.fuMainId || undefined, fuseMix).text;
+        }
+        submitImage = mainImage;
+        // 仙境来源：场景句与图2 互相打架，第二张图会让模型改写场地，必须摘掉。
+        // 「我的背景图」来源：图2 就是用户要的舞台，保留它（勾了「图2 双注入」才会注入两次）。
+        submitImage2 = stageBgMode === 'ref' ? extraImage : null;
+        submitPrompt = applyStyle(fitMotionConstraints(DEFAULT_STAGE_PROMPT_SCENE
+          .replace(/\{scene\}/g, stageSceneTextOf(stageBgMode, sceneText))
+          .replace(/\{story\}/g, shot.story || '')
+          .replace(/\{motion\}/g, shot.motion || ''), shot.motion || ''), shot.videoStyleId || '');
+      }
+
       // 手部一律继承参考图（不写任何道具名词），再压一句脸部锁定：
       // 舞台五条分支的模板里都留了 {hands}，旧模板里写死的 handheld mic 句也在这里换掉
       // 故事画布 · 首尾帧：先出一张空背景（Qwen2.1-Turbo，1080P），再把同一个人
@@ -3703,7 +3738,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         width: params.width,
         height: params.height,
         patch: patchFor({ ...shot, seed }),
-        image2Twice: stage && stageBgMode === 'ref' && stageBgBoost && !stageComposite && !!extraImage,
+        // 双注入只在「没烧图、且图2 真的会提交」时才成立：烧了图就没有 image2 可注入，
+        // 造景兜底里图2 也可能被摘掉（仙境来源），这两种情况都不能再让服务端重复注入
+        image2Twice: stage && stageBgMode === 'ref' && stageBgBoost && !stageComposite && !!submitImage2,
         refImageSize: stage && stageRefMax ? 'max' : undefined,
         outputName: `${(story || sceneAct || stage || voice) ? storyPrefix : pika ? 'pikastage' : duo ? 'duostage' : 'botstage'}_S${shot.n}`,
       });
@@ -4362,23 +4399,47 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
           {stage ? (
             <>
-              <div className="lib-head mt8">🧱 景模式</div>
+              <div className="lib-head mt8">🖼 场地（背景）</div>
               <div className="lib-chips">
-                <button className={`bot-chip${stageMode === 'prompt' ? ' on' : ''}`}
-                  title="语词造景（默认）：不出背景图、不做合成，只给模型一张人物图，场地全靠提示词里那句场景描述现搭。快、构图自由，代价是同一个场地跨镜长得不完全一样"
-                  onClick={() => { setStageMode('prompt'); persist({ stageMode: 'prompt' }); }}>
-                  ✍ 语词造景（默认）
+                <button className={`bot-chip${stageBgMode === 'ref' ? ' on' : ''}`} disabled={busy}
+                  title={bgRef
+                    ? '用「🎨 背景参考图」节点送进来的那张图当唯一场地：人物抠像后贴进去，场地完全由你的图决定'
+                    : '还没连「🎨 背景参考图」。现在选它等于“不指定场地”，只能靠提示词；连上那张图之后回到这里选锁景才会真的用上'}
+                  onClick={() => { setStageBgMode('ref'); persist({ stageBgMode: 'ref' }); }}>
+                  🎨 我的背景图{bgRef ? '' : '（未连接）'}
                 </button>
-                <button className={`bot-chip${stageMode === 'plate' ? ' on' : ''}`}
-                  title="像素锁景：先把场地落成一张 1080P 空景图，再把人物抠像合成进去，最后把合成图当唯一参考图交给模型。场地、透视、材质全部锁在像素里，跨镜一致"
-                  onClick={() => { setStageMode('plate'); persist({ stageMode: 'plate' }); }}>
-                  📷 像素锁景
+                <button className={`bot-chip${stageBgMode === 'wangyue' ? ' on' : ''}`} disabled={busy}
+                  title="望月仙境：三条场景线（人间古境 / 天宫仙阙 / 星河神坛）× 8 层子元素按时间因子逐镜随机组合，用完即弃"
+                  onClick={() => { setStageBgMode('wangyue'); persist({ stageBgMode: 'wangyue' }); }}>
+                  🌙 望月仙境
+                </button>
+                <button className={`bot-chip${stageBgMode === 'juwu' ? ' on' : ''}`} disabled={busy}
+                  title="巨物仙境：六条线（通天巨瀑 / 峡谷巨冰月 / 星空浮空天宫 / 白玉盘龙巨柱 / 山嵌仙宫 / 凤凰彩壁），巨物的体量靠像素不靠文字"
+                  onClick={() => { setStageBgMode('juwu'); persist({ stageBgMode: 'juwu' }); }}>
+                  🏔 巨物仙境
+                </button>
+                <button className={`bot-chip${stageBgMode === 'fuse' ? ' on' : ''}`} disabled={busy}
+                  title="融合仙境：望月三条线 + 巨物六条线拆成同一套元素槽位，同一画面里跨世界观随机拼；主结构决定空间骨架"
+                  onClick={() => { setStageBgMode('fuse'); persist({ stageBgMode: 'fuse' }); }}>
+                  🧬 融合仙境
                 </button>
               </div>
-              <div className="muted tiny-text mt4">
-                {stageMode === 'prompt'
-                  ? '当前＝语词造景：只提交图1（人物），场地写进提示词。下面的「背景来源」此时只决定<b>用哪一套场景词</b>，不生成图。'
-                  : '当前＝像素锁景：先出空景 → 合成人物 → 只提交合成图。下面的「背景来源」决定空景从哪来。'}
+
+              <div className="lib-head mt8">落地方式（同一个场地，锁进像素还是只写词）</div>
+              <div className="lib-chips">
+                <button className={`bot-chip${stageMode === 'plate' ? ' on' : ''}`}
+                  title="锁景：先把场地落成一张 1080P 图（我的背景图直接用，仙境来源现生成），人物抠像合成进去，只把这张合成图交给模型。场地、透视、材质全锁在像素里，跨镜一致"
+                  onClick={() => { setStageMode('plate'); persist({ stageMode: 'plate', stageComposite: true }); }}>
+                  📷 锁景（合成进画面）
+                </button>
+                <button className={`bot-chip${stageMode === 'prompt' ? ' on' : ''}`}
+                  title="造景：只给模型人物图，场地全靠提示词里那句场景描述现搭。快、构图自由，代价是同一个场地跨镜长得不完全一样"
+                  onClick={() => { setStageMode('prompt'); persist({ stageMode: 'prompt', stageComposite: false }); }}>
+                  ✍ 造景（只写进提示词）
+                </button>
+              </div>
+              <div className="bot-stat mt4" title="这是本节点当前组合的真实行为，不是宣传语">
+                → 每镜：{stagePlanText}
               </div>
               <div className="lib-head mt8">🎛 背景陈设</div>
               <label className="bot-check" title="勾上＝主唱身后有一支正在演奏的现场乐队（鼓手、吉他、贝斯、键盘），乐手只做虚化背景不抢脸；不勾＝主唱身后只有灯光架、地台与烟雾，整片是独唱">
@@ -4402,47 +4463,33 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               <div className="muted tiny-text mt4">
                 改这两项不重排分镜：已排镜直接点 ▶ 重跑就按新设置改写提示词；要整片统一就点「🎲 重排动作」或重新拆镜。
                 {stageMode === 'plate'
-                  ? ' 像素锁景时场地来自合成像素，这两项只能改提示词对场地的描述，能不能真去掉取决于背景图里有没有。'
+                  ? ' 锁景时场地来自合成像素，这两项只能改提示词对场地的描述，能不能真去掉取决于背景图里有没有。'
                   : ''}
               </div>
-              <div className="lib-head mt8">🖼 背景来源</div>
-              <div className="lib-chips">
-                <button className={`bot-chip${stageBgMode === 'ref' ? ' on' : ''}`} disabled={busy}
-                  title="默认：把「🎨 背景参考图」当唯一场地——人物抠出来贴进你的舞台再生成，场地 100% 来自你给的图（实测唯一可靠）"
-                  onClick={() => { setStageBgMode('ref'); persist({ stageBgMode: 'ref' }); }}>
-                  🎨 背景参考图（强绑定）
-                </button>
-                <button className={`bot-chip${stageBgMode === 'wangyue' ? ' on' : ''}`} disabled={busy}
-                  title="望月仙境：三条场景线（人间古境 / 天宫仙阙 / 星河神坛）×8 层子元素按时间因子逐镜随机组合 → 先用 Qwen2.1-Turbo 出一张 1080P 空景图 → 人物抠像合成进去，不吃图2"
-                  onClick={() => { setStageBgMode('wangyue'); persist({ stageBgMode: 'wangyue' }); }}>
-                  🌙 望月仙境（逐镜生背景图）
-                </button>
-                <button className={`bot-chip${stageBgMode === 'juwu' ? ' on' : ''}`} disabled={busy}
-                  title="巨物仙境：六条线（通天巨瀑 / 峡谷巨冰月 / 星空浮空天宫 / 白玉盘龙巨柱 / 山嵌仙宫 / 凤凰彩壁），每线 8 层元素组件按时间因子逐镜重拼成一句场景，先生成一张「空的巨物背景图」，再把人物合成进去——巨物的体量靠像素，不靠文字"
-                  onClick={() => { setStageBgMode('juwu'); persist({ stageBgMode: 'juwu' }); }}>
-                  🏔 巨物仙境（逐镜生背景图）
-                </button>
-                <button className={`bot-chip${stageBgMode === 'fuse' ? ' on' : ''}`} disabled={busy}
-                  title="融合仙境：把望月三条线 + 巨物六条线拆成同一套元素槽位（主结构/平台/纵深/奇观/天体/云气/光影/材质/灵植/色板），同一个画面里跨世界观随机拼——主结构决定空间骨架，其余槽位 45% 跨家抽取，平台地面与天体强制留在本家"
-                  onClick={() => { setStageBgMode('fuse'); persist({ stageBgMode: 'fuse' }); }}>
-                  🧬 融合仙境（望月×巨物）
-                </button>
-              </div>
-              {stageBgMode === 'wangyue' ? (
+              {stageBgMode === 'ref' ? (
+                <div className="muted tiny-text mt4">
+                  我的背景图：{bgRef ? <b>已连接</b> : <b>未连接</b>}
+                  {bgRef
+                    ? (stageMode === 'plate'
+                      ? '。锁景时把人物抠像贴进这张图，场地 100% 来自你的图（实测唯一可靠）。'
+                      : '。造景时它只作「参考对象」，模型仍可能自己编场地——要它就真的上镜，切「📷 锁景」。')
+                    : '。现在等于“不指定场地”，靠提示词自由生成；连一张「🎨 背景参考图」节点进来才会真的用上。'}
+                </div>
+              ) : stageBgMode === 'wangyue' ? (
                 <div className="muted tiny-text mt4">
                   望月仙境：<b>不使用</b>「🎨 背景参考图」——{WANGYUE_SCENES.length} 条场景线 ×{WANGYUE_SCENES[0].layers.length} 层子元素，
-                  按时间种子逐镜重拼 → 先用 Qwen2.1-Turbo 出一张 <b>1080P 空景图</b>（16 步曲线，约 30~90 秒/镜，同图有缓存）
-                  → 人物抠像合成进去 → 再出视频（视频仍是 720P）。背景里<b>没有一个人</b>，人只来自图1
+                  按时间种子逐镜重拼 → 锁景时先用 Qwen2.1-Turbo 出一张 <b>1080P 空景图</b>（16 步曲线，约 30~90 秒/新场景，同图有缓存）
+                  → 人物抠像合成。背景里<b>没有一个人</b>，人只来自图1
                 </div>
               ) : stageBgMode === 'juwu' ? (
                 <div className="muted tiny-text mt4">
-                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 先出一张<b>空的巨物背景图</b>（1080P＋16 步曲线，约 30~90 秒/镜，同图有缓存）
-                  → 人物抠像合成进去 → 再出视频。背景里刻意<b>没有一个人</b>，人只来自图1；第一镜会多花一分钟，之后同素材不重复
+                  巨物仙境：{JUWU_SCENES.length} 条线 ×{JUWU_SCENES[0].layers.length} 层元素组件，逐镜按时间因子重拼 → 锁景时先出一张<b>空的巨物背景图</b>（1080P＋16 步曲线，约 30~90 秒/新场景，同图有缓存）
+                  → 人物抠像合成。背景里刻意<b>没有一个人</b>，人只来自图1；第一镜会多花一分钟，之后同素材不重复
                 </div>
-              ) : stageBgMode === 'fuse' ? (
+              ) : (
                 <div className="muted tiny-text mt4">
                   融合仙境：{FUSION_LINES.length} 条线拆成 10 个元素槽位，同一画面里跨世界观抽签（如「白玉盘龙巨柱 × 天宫仙阙」）
-                  → Qwen2.1-Turbo 出 <b>1080P 空景图</b> → 人物抠像合成 → 再出视频
+                  → 锁景时 Qwen2.1-Turbo 出 <b>1080P 空景图</b> → 人物抠像合成
                   <div className="row gap8 mt8 nodrag">
                     <span className="muted tiny-text" style={{ whiteSpace: 'nowrap' }}>混搭度</span>
                     <input className="size-slider nodrag" type="range" min={0} max={100} step={5}
@@ -4465,23 +4512,43 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                         : `当前每镜约 ${Math.round(fuseMix * 10)}/10 层跨家；平台地面与天体几乎不跨（三次方衰减），不会出现「天宫浮在无云深空」`}
                   </div>
                 </div>
-              ) : (
-                <div className="muted tiny-text mt4">背景参考图：{bgRef ? '已连接，强绑定生效' : '未连接：连一张「🎨 背景参考图」进来，或切换到望月仙境 / 巨物仙境'}</div>
               )}
-              <div className="lib-head mt8">💡 光影融合（抠像合成后处理）</div>
-              <label className="bot-check" title="勾上＝先让 Qwen 改图把人物定妆照改成舞台侧逆光，再抠像合成（每个角色只跑一次，约 2 分钟，之后全片复用同一张）。代价：改图会轻微重画衣料，勾了先出一张看脸和衣服再决定">
-                <input type="checkbox" checked={stageRelight}
-                  onChange={(e) => {
-                    const v = e.target.checked;
-                    setStageRelight(v);
-                    persist({ stageRelight: v });
-                  }} />
-                舞台光重打光（实验：换光向，可能轻微改衣料）
-              </label>
-              <div className="muted tiny-text mt4">
-                默认关。合成本身已经做了<b>预乘缩放、哑光修边、边缘去污、环境色偏、亮侧轮廓光、脚底落影、统一颗粒</b>；
-                勾上这一项再加一层「定妆照先按场景光重打光」，好处是全片光向一致、脸也一致，坏处是白纱这类半透材质会被改层数。
-              </div>
+
+              <div className="lib-head mt8">🎛 合成细节{stageMode === 'plate' ? '' : '（当前不合成，这里没有生效项）'}</div>
+              {stageMode === 'plate' ? (
+                <>
+                  <label className="bot-check" title="勾上＝人物素材自带麦架、支架麦、乐器架时，合成不做抠像、改成整图贴入（只做左右/顶部羽化），支架不会整根消失。代价：原图底色会带一点进画面，只适合棚拍纯色底的定妆照；真实场景照请关掉">
+                    <input type="checkbox" checked={stageKeepProps}
+                      onChange={(e) => { setStageKeepProps(e.target.checked); persist({ stageKeepProps: e.target.checked }); }} />
+                    🎤 保留原图道具（麦架 / 支架 / 乐器，不抠像）
+                  </label>
+                  <label className="bot-check" title="勾上＝先让 Qwen 改图把人物定妆照改成舞台侧逆光，再抠像合成（每个角色只跑一次，约 2 分钟，之后全片复用同一张）。代价：改图会轻微重画衣料，勾了先出一张看脸和衣服再决定">
+                    <input type="checkbox" checked={stageRelight}
+                      onChange={(e) => { setStageRelight(e.target.checked); persist({ stageRelight: e.target.checked }); }} />
+                    💡 舞台光重打光（实验：换光向，可能轻微改衣料）
+                  </label>
+                  <div className="muted tiny-text mt4">
+                    合成默认已经做了<b>预乘缩放、哑光修边、边缘去污、环境色偏、亮侧轮廓光、脚底落影、统一颗粒</b>，这两项是额外的两道。
+                    「保留道具」适合素材自带独立立杆；「重打光」只在需要全片统一光向时才开，白纱这类半透材质会被改层数。
+                  </div>
+                </>
+              ) : (stageBgMode === 'ref' && bgRef) ? (
+                <>
+                  <label className="bot-check" title="勾上＝把背景图在参考位再注入一次（ref_image_2），模型更愿意照着它摆场地；不勾＝只当普通第二张图用一次。不增加耗时">
+                    <input type="checkbox" checked={stageBgBoost}
+                      onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
+                    🏟 背景图双注入（造景模式下唯一能让背景更“像”的旋钮）
+                  </label>
+                  <div className="muted tiny-text mt4">
+                    造景不烧像素，背景图只能当参考对象：勾上双注入能提高“像”的概率，但场地仍可能被模型改写。
+                    想要<b>100% 是你的图</b>，只能切「📷 锁景」——这一步没有捷径。
+                  </div>
+                </>
+              ) : (
+                <div className="muted tiny-text mt4">
+                  造景模式：场地只写进提示词，不做抠像合成，所以「保留原图道具」「重打光」都没有生效对象。
+                </div>
+              )}
               <div className="lib-head mt8">🎙 演唱形式</div>
               <div className="lib-chips">
                 {([
@@ -4599,22 +4666,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   </button>
                 </div>
               )}
-              <label className="bot-check" title={`勾上＝把图2 再注入一次参考（ref_image_2），背景/舞台更像你给的图；不勾＝只当图2 用一次。不增加耗时${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下生效）' : '（与「🎬 背景合成」互斥：合成图里已经有场地，双注入会被模型当成重画舞台的指令）'}`}>
-                <input type="checkbox" checked={stageBgBoost} disabled={stageBgMode !== 'ref' || stageComposite}
-                  onChange={(e) => { setStageBgBoost(e.target.checked); persist({ stageBgBoost: e.target.checked }); }} />
-                🏟 背景强绑定（图2 双注入）
-              </label>
-              <label className="bot-check" title={`勾上＝每镜先把人物抠出来贴进你的背景舞台，再把这张合成图交给模型：场地一定来自你给的图（实测唯一可靠的方式）。每镜首跑多 10~30 秒，同一套素材会自动缓存。不勾＝只把背景图当参考图交给模型，模型可能自己编舞台。连了背景图就会生效，与「造景 / 锁景」无关（造景模式下若不合成，图2 只是参考对象）${stageBgMode !== 'ref' ? '（只有「背景参考图」模式下可调；望月/巨物模式各自走自己的合成）' : ''}`}>
-                <input type="checkbox" checked={stageComposite} disabled={stageBgMode !== 'ref'}
-                  onChange={(e) => { setStageComposite(e.target.checked); persist({ stageComposite: e.target.checked }); }} />
-                🎬 背景合成（人物贴进背景舞台再生成）
-              </label>
-              <label className="bot-check" title="勾上＝人物素材自带麦架、支架麦、乐器架时，合成不做抠像、改成整图贴入（只做左右/顶部羽化），支架不会整根消失。代价：原图底色会带一点进画面，只适合棚拍纯色底的定妆照；真实场景照请关掉。与「🎬 背景合成」同时生效">
-                <input type="checkbox" checked={stageKeepProps} disabled={stageBgMode !== 'ref' || !stageComposite}
-                  onChange={(e) => { setStageKeepProps(e.target.checked); persist({ stageKeepProps: e.target.checked }); }} />
-                🎤 保留原图道具（麦架 / 支架 / 乐器，不抠像）
-              </label>
-              <label className="bot-check" title="勾上＝参考图按短边 2048 处理（ref_image_size=max），人物脸和背景更保真，但每镜明显更慢；不勾＝默认 match">
+              <div className="lib-head mt8">⚙ 生成质量（与场地无关，整条链都吃）</div>
+              <label className="bot-check" title="勾上＝参考图按短边 2048 处理（ref_image_size=max），人物脸与舞台细节更保真，但每镜明显更慢；不勾＝默认 match，够用且快。锁景时它作用的是合成图">
                 <input type="checkbox" checked={stageRefMax}
                   onChange={(e) => { setStageRefMax(e.target.checked); persist({ stageRefMax: e.target.checked }); }} />
                 🔍 参考图高保真（慢）
@@ -4703,8 +4756,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 <b>表情控制</b>（{countActions(FACE_ACTION_CAT)} 条）是独立的一份池，和身段<b>同时勾选</b>时每镜各抽一条叠进同一句提示词，
                 两个池各用自己的时间种子、互不重复；只勾表情就是“人不动、只换脸”。
                 人物始终是图1那张脸；{stageMode === 'prompt'
-                  ? <>场地由提示词里的<b>场景句</b>现搭（语词造景，不烧背景图）</>
-                  : <>站在<b>合成好并锁进像素</b>的舞台上唱（像素锁景）</>}
+                  ? <>场地由提示词里的<b>场景句</b>现搭（造景，不烧背景图）</>
+                  : <>站在<b>合成好并锁进像素</b>的场地上唱（锁景）</>}
                 ，身后乐队一直在演奏（乐手只做虚化背景，不抢脸）。
                 {shots.length ? ' 勾选变化会立刻重排已排镜头；只想换动作就点「🎲 重排动作」。' : ' 选好勾选再点「拆镜并排动作+道具」。'}
               </>
