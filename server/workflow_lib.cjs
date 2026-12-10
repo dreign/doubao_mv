@@ -571,10 +571,10 @@ function startRun(opts) {
       const OUT_TYPES = /^(SaveImage|PreviewImage|VHS_VideoCombine|SaveVideo|SaveWEBM|SaveAnimatedWEBP|SaveAudio|SaveAudioMP3|H3SaveVideo|MiniMaxH3EasyOutput|VHS_VideoCombine)$/;
       const hasOut = Object.values(apiPrompt).some((n) => OUT_TYPES.test(n.class_type));
       if (!hasOut) {
-        const who = missing.length
-          ? missing.join('、')
-          : ([...new Set(realDropped.map((d) => d.type))].join('、') || '关键节点');
-        throw new Error(`这条工作流在本机跑不起来：缺 ${who}，生成链断在这里（剩下的节点没有一个能出片）。换一条能跑的工作流，例如 video_pika_h3_flex_ref2va（参考图）或 minimax_img_flf_video（首尾帧）。`);
+        const why = missing.length
+          ? `缺未安装的节点：${missing.join('、')}`
+          : `这类工作流的画面 latent 是从 ${[...new Set(realDropped.map((d) => d.type))].slice(0, 4).join('、')} 这一串节点里长出来的，本次没有可用的音频参考，整条链被摘空了`;
+        throw new Error(`这条工作流在本机跑不起来：${why}。换一条能跑的工作流，例如 video_pika_h3_flex_ref2va（参考图）或 minimax_img_flf_video（首尾帧）；需要口型就改走 tela。`);
       }
 
       // 参考图保真档位：H3 ref2v 的 ref_image_size 只有 match / max（max 短边 2048，更保真但更慢）

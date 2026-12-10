@@ -2022,8 +2022,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   // 默认改成全节点齐备的两条：参考图生视频（video_pika_h3_flex_ref2va）、首尾帧（minimax_img_flf_video）
   const DEFAULT_R2V = 'video_pika_h3_flex_ref2va';
   const DEFAULT_FLF = 'minimax_img_flf_video';
+  // 这几条本机缺 VRGDG_MiniMaxH3AudioDrive，提交必被 ComfyUI 校验打回；
+  // 老节点里存的是它们的话，直接落到能跑的默认值，省得每镜点一次生成吃一个 400
+  const LEGACY_BROKEN_WF = /^(Minimax\+H3\+bot(\+Pika6)?|Minimax\+H3\+bot\+piH3-DWD[24]|Minimax\+H3\+FLF\+Pika6|MiniMax_H3_LipSync_piH3_DWD_4step)$/;
+  const storedWf = String(nodeData?.workflowId || '');
   const storyWfId = storyChain === 'pika' ? DEFAULT_R2V : 'Minimax+H3+bot+piH3-DWD2';
-  const workflowId = String(nodeData?.workflowId || (stage || voice ? DEFAULT_R2V : story ? storyWfId : (pika || sceneAct) ? DEFAULT_R2V : DEFAULT_R2V));
+  const workflowId = LEGACY_BROKEN_WF.test(storedWf) ? DEFAULT_R2V : String(storedWf || (stage || voice ? DEFAULT_R2V : story ? storyWfId : (pika || sceneAct) ? DEFAULT_R2V : DEFAULT_R2V));
   /** 产物前缀：两个故事画布、场景×动作画布、舞台画布、口播画布分开，互不覆盖 */
   const storyPrefix = voice ? 'voicestage' : stage ? 'stagecanvas' : storyChain === 'pika' ? 'storypika' : storyChain === 'pi' ? 'storypi' : sceneAct ? 'sceneact' : 'storystage';
   /** story / sceneAct / stage / voice 都走「每镜一段文字写进 {story}」的路径，只是文字来源不同 */
