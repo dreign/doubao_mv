@@ -4195,7 +4195,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 ? ' · 背景＝巨物仙境（逐镜生背景图＋人物合成，不吃图2）'
                 : stageBgMode === 'fuse'
                   ? ' · 背景＝融合仙境（望月×巨物跨家拼装＋人物合成，不吃图2）'
-                  : (bgRef ? ' · 背景参考图就绪（强绑定）' : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
+                  : (bgRef
+                    ? (stageMode === 'plate' ? ' · 背景＝我的背景图（锁景，人物合进这张图）' : ' · 背景＝我的背景图（造景，只当参考对象）')
+                    : ' · 想固定舞台就把「🎨 背景参考图」节点也连进来（不连则按提示词自由生成）'))}
             {voice && voBgOn && (voCutout
               ? ' · 随机换背景已开启（人物已抠像，原图背景不进画面）'
               : ' · 随机换背景已开启：第一次生成会先抠像')}
@@ -4696,23 +4698,23 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
           {sceneAct && (
             <>
-              <div className="lib-head mt8">🧱 景模式</div>
+              <div className="lib-head mt8">🧱 场地（背景）· 落地方式</div>
               <div className="lib-chips">
                 <button className={`bot-chip${sceneMode === 'prompt' ? ' on' : ''}`}
-                  title="语词造景（默认）：人物图直喂，场景句只写进提示词，模型每镜自己搭。快、构图自由，代价是同一个「老书房」跨镜长得不一样"
+                  title="造景：人物图直喂，场景句只写进提示词，模型每镜自己搭。快、构图自由，代价是同一个「老书房」跨镜长得不一样"
                   onClick={() => { setSceneMode('prompt'); persist({ sceneMode: 'prompt' }); }}>
-                  ✍ 语词造景（默认）
+                  ✍ 造景（只写进提示词）
                 </button>
                 <button className={`bot-chip${sceneMode === 'plate' ? ' on' : ''}`}
-                  title="像素锁景：按本镜场景卡先出一张 1080P 空景图，再把人物抠像合成进去，场地（地面、墙体、景深、光）锁在像素里，跨镜一致"
+                  title="锁景：按本镜场景卡先出一张 1080P 空景图，再把人物抠像合成进去，场地（地面、墙体、景深、光）锁在像素里，跨镜一致"
                   onClick={() => { setSceneMode('plate'); persist({ sceneMode: 'plate' }); }}>
-                  📷 像素锁景
+                  📷 锁景（合成进画面）
                 </button>
               </div>
               <div className="muted tiny-text mt4">
                 {sceneMode === 'prompt'
-                  ? '当前＝语词造景：场景只写进提示词，不烧图、不合成。'
-                  : '当前＝像素锁景：每个新场景多一次约 40 秒空景出图（同场景句有缓存，第二镜起直接命中），场地跨镜一致。'}
+                  ? '当前＝造景：场景只写进提示词，不烧图、不合成；同一场景跨镜会略有差异。'
+                  : '当前＝锁景：每个新场景多一次约 40 秒空景出图（同场景句有缓存，第二镜起直接命中），场地跨镜一致。'}
               </div>
               <div className="lib-head mt8">🎙 演唱形式</div>
               <div className="lib-chips">
@@ -4768,8 +4770,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 相邻两镜不撞景也不撞招，同一条组合整片不重复。人物永远是参考图里那张脸，在每个模板场景里演一次模板动作。
                 每镜按场景卡景别下限：普通场景不低于半身中景，地标/巨构不低于中全景或全景。
                 {sceneMode === 'plate'
-                  ? <> 当前＝<b>像素锁景</b>：每镜先把该场景落成一张空景图再合成人物，同一场景跨镜长得一样。</>
-                  : <> 当前＝<b>语词造景</b>：场景只写进提示词，同一个场景跨镜会略有差异。</>}
+                  ? <> 当前＝<b>锁景</b>：每镜先把该场景落成一张空景图再合成人物，同一场景跨镜长得一样。</>
+                  : <> 当前＝<b>造景</b>：场景只写进提示词，同一个场景跨镜会略有差异。</>}
                 {shots.length ? ' 改完类别点「🎲 重新配对」才生效。' : ' 选好类别再点「拆镜并配对场景×动作」。'}
               </>
             )}
