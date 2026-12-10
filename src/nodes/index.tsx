@@ -2018,16 +2018,15 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const allNodes = useCanvas((s) => s.nodes);
 
   // 舞台画布：pi-H3 4 步链（4 步 DWD 适配器），故事概要不再是输入，每镜由「运镜 + 偶发舞蹈动作 + 偶发道具」拼成
-  // 2026-12：本机缺 VRGDG_MiniMaxH3AudioDrive，旧的 Minimax+H3+bot* / FLF+Pika6 系列会在校验阶段直接 400，
-  // 默认改成全节点齐备的两条：参考图生视频（video_pika_h3_flex_ref2va）、首尾帧（minimax_img_flf_video）
+  // 2026-12 复测：VRGDG 包（v10.0.12，含 MiniMaxH3AudioDrive）本机已装且已注册，
+  // bot / FLF+Pika6 系列 34 节点全齐 —— 默认仍是全绿的两条，但带音频的镜会切到 bot+Pika6（AudioDrive 原生锁口型）
   const DEFAULT_R2V = 'video_pika_h3_flex_ref2va';
   const DEFAULT_FLF = 'minimax_img_flf_video';
-  // 这几条本机缺 VRGDG_MiniMaxH3AudioDrive，提交必被 ComfyUI 校验打回；
-  // 老节点里存的是它们的话，直接落到能跑的默认值，省得每镜点一次生成吃一个 400
-  const LEGACY_BROKEN_WF = /^(Minimax\+H3\+bot(\+Pika6)?|Minimax\+H3\+bot\+piH3-DWD[24]|Minimax\+H3\+FLF\+Pika6|MiniMax_H3_LipSync_piH3_DWD_4step)$/;
+  // 带音频入口、能拿原曲驱动口型的链（AudioDrive 已装，实测 184s / 736x1280 / 124 帧 / 音轨 44.1k 直通）
+  const AUDIO_R2V = 'Minimax+H3+bot+Pika6';
   const storedWf = String(nodeData?.workflowId || '');
   const storyWfId = storyChain === 'pika' ? DEFAULT_R2V : 'Minimax+H3+bot+piH3-DWD2';
-  const workflowId = LEGACY_BROKEN_WF.test(storedWf) ? DEFAULT_R2V : String(storedWf || (stage || voice ? DEFAULT_R2V : story ? storyWfId : (pika || sceneAct) ? DEFAULT_R2V : DEFAULT_R2V));
+  const workflowId = String(storedWf || (stage || voice ? DEFAULT_R2V : story ? storyWfId : (pika || sceneAct) ? DEFAULT_R2V : DEFAULT_R2V));
   /** 产物前缀：两个故事画布、场景×动作画布、舞台画布、口播画布分开，互不覆盖 */
   const storyPrefix = voice ? 'voicestage' : stage ? 'stagecanvas' : storyChain === 'pika' ? 'storypika' : storyChain === 'pi' ? 'storypi' : sceneAct ? 'sceneact' : 'storystage';
   /** story / sceneAct / stage / voice 都走「每镜一段文字写进 {story}」的路径，只是文字来源不同 */
@@ -3780,11 +3779,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
       // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
       // 首尾帧交给 minimax_img_flf_video（两个 LoadImage 正好放首帧、尾帧）
-      // 原曲驱动口型：本镜有音频、且当前工作流本身不带音频入口时，切到 mv_audio_sing
-      // （LoadAudio → MiniMaxH3AudioConditioningT8 → DualClockSamplerT8 → AVDecodeT8，音画同源）
+      // 原曲驱动口型：本镜有音频、且当前工作流本身不带音频入口时，切到 bot+Pika6
+      // （MiniMaxH3ReferenceToVideo → VRGDG_MiniMaxH3AudioDrive 锁口型 → VHS 直接吃同一条音轨）
       const AUDIO_CAPABLE_WF = /bot|数字人|LipSync|多图参考|工作流合集|mv_audio_sing/;
       const wfForShot = (shotAudio && !AUDIO_CAPABLE_WF.test(workflowId))
-        ? 'mv_audio_sing'
+        ? AUDIO_R2V
         : (story && submitImage2) ? DEFAULT_FLF : workflowId;
       const audioSec = Number(shot.seconds) || 5;
       const { runId } = await api.runWorkflow({

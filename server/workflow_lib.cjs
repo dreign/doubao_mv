@@ -595,6 +595,21 @@ function startRun(opts) {
       if (!nodeCount) throw new Error('工作流转换后没有可执行节点');
       log(`已转换 ${nodeCount} 个节点${missing.length ? `，跳过未安装类：${missing.join(',')}` : ''}`);
       if (filled.length) log(`补默认值 ${filled.length} 项：${filled.slice(0, 6).join('，')}${filled.length > 6 ? ' …' : ''}`);
+      // bot 系工作流内置 VRGDG_AudioCrop，默认取段 0:11~0:21；喂进去的已经是「本镜切好的片段」，
+      // 不同步改区间就会裁出 0 长度音频（H3 侧报 cannot reshape tensor of 0 elements）
+      const clipSec = Number(audioSeconds) > 0 ? Number(audioSeconds) : 0;
+      if (clipSec > 0) {
+        const mmss = (v) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+        const aligned = [];
+        for (const [id, n] of Object.entries(apiPrompt)) {
+          if (!/AudioCrop$/i.test(n.class_type) || !n.inputs) continue;
+          if (!('start_time' in n.inputs) && !('end_time' in n.inputs)) continue;
+          n.inputs.start_time = '0:00';
+          n.inputs.end_time = mmss(clipSec + 0.5); // 留半秒余量，别让末帧音频差一点点
+          aligned.push(`#${id} → 0:00~${n.inputs.end_time}`);
+        }
+        if (aligned.length) log(`AudioCrop 取段对齐本镜：${aligned.join('、')}`);
+      }
       if (cutFrom.length) {
         log(`✂ 断开悬空连线 ${cutFrom.length} 处：${cutFrom.slice(0, 6).join('，')}${cutFrom.length > 6 ? ' …' : ''}`);
       }
