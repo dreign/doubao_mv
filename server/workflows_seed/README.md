@@ -4,7 +4,7 @@
 可以直接拖进 ComfyUI 界面打开、改、另存；MVCanvas 启动时会挑缺的那几个铺到
 `~/ComfyUI-Installs/ComfyUI/ComfyUI/user/default/workflows/`，不覆盖你改过的同名文件。
 
-## 四个选项 ↔ 四个文件
+## 四个主选项 + 两条补充
 
 | 文件 | 画布里的选项 | 节点 | 槽位 | 真机实测（736×1280 / 124 帧） |
 | ---- | ---- | ---- | ---- | ---- |
@@ -12,6 +12,15 @@
 | `minimax_img_flf_video.json` | 首尾帧（故事画布「pika」分支烧图后走这条） | 32 | 图 ×2（`#22` 首帧 / `#25` 尾帧） | 480×864 约 99s |
 | `Minimax+H3+bot+Pika6.json` | **有音频时的默认**（原曲驱动口型） | 33 | 图 ×1（`#137`）+ 音频 ×1（`#171`） | **184s**，音轨 44.1kHz 直通 |
 | `Minimax+H3+bot+piH3-DWD2.json` | pi-H3 4 步链（故事画布「pi」分支） | 34 | 图 ×1 + 音频 ×1 | 4 步，比 6 步快 |
+| `Minimax+H3+FLF+Pika6.json` | 补充：首尾帧 + 口型（两帧之间还要跟唱时用） | 34 | 图 ×2（`#137` 首 / `#208` 尾）+ 音频 ×1 | 待实测 |
+| `Minimax+H3+bot.json` | 补充：Singularity ref2va v2 权重的 bot 链（换一个画风基准） | 33 | 图 ×1 + 音频 ×1 | 待实测 |
+
+两条补充的定位：
+
+- **`Minimax+H3+FLF+Pika6`**：同时有「首帧 + 尾帧 + 音频」三种输入，`MiniMaxH3ImageToVideo` 走 fl2va 权重，
+  两端锚点之间插值，`VRGDG_MiniMaxH3AudioDrive` 再叠口型 —— 适合动线明确又要跟唱的镜。
+- **`Minimax+H3+bot`**：结构跟 bot+Pika6 同源，但 UNET 是 `Minimax-h3_Singularity_ref2va_v2_int8`，
+  面部更"干净"偏偶像感，适合换脸基准或做 A/B 对比。
 
 ## 关键差别
 
