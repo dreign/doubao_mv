@@ -32,10 +32,15 @@ const COMFY = (process.env.COMFY_URL || 'http://127.0.0.1:8188').replace(/\/+$/,
 const SELF = (process.env.MV_SELF_URL || 'http://127.0.0.1:8788').replace(/\/+$/, '');
 
 // 引擎档位：serve 的 checkpoint / LoRA / 采样器 / 步数是启动时固定的，请求改不了，
-// 所以「跑哪一档」只能靠这里决定。两档实测（736×1280 / 192 帧 / 同 prompt 同 seed）：
-//   pika6  = pika_h3_flex_fl2va 1.0 + lcm + 6 步 pika sigmas → 290.8s，皮肤纹理、发丝、布料褶皱都清楚
-//   turbo4 = lightx2v_turbo_4step 0.1 + 4 步            → 311.9~382.8s，结构对但脸糊、材质发软
-// 慢的那个反而更糊，所以默认走 pika6；要快跑可以用 TELA_PROFILE=turbo4 切回去。
+// 所以「跑哪一档」只能靠这里决定。
+// ⚠ 口型这件事分两条通路，别搞混（2026-12 实测）：
+//   · fl2va（首帧→视频）：没有「音频→画面」的条件层。body.audio=forced 只决定**音轨**是不是原曲，
+//     嘴形仍按提示词自己开合，所以「嘴不动/不同步」——这就是原来 pika6 档的现象。
+//   · ref2va（参考图 + 参考音频）：音频 ref 进模型条件，口型跟着原曲走。tela 自带 default preset 就是这一对。
+// 但 ref2va 在这台 16G 卡 + 主机内存紧张时要走 nvme 流式，
+// 本机实测：736×1280 / 73 帧 / 6 步 **600s 硬超时都跑不完**（进度长期停在 34%），
+// 而 ComfyUI 的 bot+Pika6（AudioDrive 节点）同镜 107–219s、音轨包络相关 r=1.000。
+// 所以默认留 fl2va（出得快、能当画质对照），ref2va 单独一档，要有空闲显存时自选。
 const PROFILES = {
   pika6: {
     checkpoint: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
@@ -43,7 +48,16 @@ const PROFILES = {
     sampler: 'lcm',
     knots: '1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0',
     steps: 6,
-    note: 'pika flex 6 步（对齐 ComfyUI 的 Pika6 工作流）',
+    note: 'pika flex 6 步 · fl2va（快，画质对照；音轨 forced 但**不驱动口型**）',
+  },
+  // 口型通路：ref2va 基础 + ref2va 版 Pika LoRA（基础与 LoRA 必须同 arch，混用不生效）
+  pika6ref: {
+    checkpoint: 'minimax_h3_ref2va_pruned_int8_convrot.safetensors',
+    lora: 'pika_h3_flex_ref2va_v1_bf16.safetensors:1.0',
+    sampler: 'lcm',
+    knots: '1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0',
+    steps: 6,
+    note: 'pika flex 6 步 · ref2va（音频 ref 驱动口型；本机很慢，短镜/空闲时用）',
   },
   turbo4: {
     checkpoint: 'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
@@ -51,7 +65,7 @@ const PROFILES = {
     sampler: 'lcm',
     knots: '',
     steps: 4,
-    note: 'lightx2v 4 步 turbo（快，细节弱）',
+    note: 'lightx2v 4 步 turbo（快，细节弱；fl2va 通路同样不驱动口型）',
   },
 };
 const PROFILE_NAME = (process.env.TELA_PROFILE || 'pika6').toLowerCase() in PROFILES

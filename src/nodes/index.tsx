@@ -2121,7 +2121,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [stageBgBoost, setStageBgBoost] = useState(nodeData?.stageBgBoost !== false);
   const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
   /** 出片后端：h3（ComfyUI 工作流：能音频驱动口型、能首尾帧，原生 AudioDrive 已打通）
-   *  ／ tela（本机 serve：Minimax H3 FL2VA + 4 步 turbo LoRA，画质实，但吃不了外部音频、口型不跟原曲）
+   *  ／ tela（本机 serve：默认档 fl2va + Pika LoRA，出得快但**没有音频→画面的条件层**，
+   *    body.audio=forced 只决定音轨来自原曲，嘴形按提示词自己开合 —— 所以「嘴不动」不是 bug 是通路限制；
+   *    要口型只能是 ref2va 档（pika6ref，本机很慢）或走 ComfyUI 的 bot+Pika6）
    *  默认 h3：所有画布都先走 ComfyUI，tela 只作画质对照的备选。 */
   const [videoBackend, setVideoBackend] = useState<'tela' | 'h3'>(
     nodeData?.videoBackend === 'tela' ? 'tela' : 'h3',
@@ -3744,9 +3746,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         audio: shotAudio ? '原曲片段' : 'none',
       });
 
-      // ── tela 出片：不走 ComfyUI，走本机 serve（Minimax H3 FL2VA + 4 步 turbo）。
+      // ── tela 出片：不走 ComfyUI，走本机 serve。
       // 参考图内联（data URI）提交，帧数按本镜秒数换算再对齐 17k+5 网格（8 秒＝192 帧正好在网格上）。
-      // 代价：tela 的 audio 只接受 forced/generate/none，喂不进原曲 → 口型不跟歌。
+      // 口型：默认档是 fl2va——没有「音频→画面」的条件层，body.audio=forced 只让音轨来自原曲，
+      // 嘴形仍按提示词自己开合（这就是「嘴不动」的真实原因，不是参数没传）。
+      // 要锁口型：ComfyUI 的 bot+Pika6（AudioDrive），或启动时 TELA_PROFILE=pika6ref 用 ref2va 档（本机很慢）。
       if (videoBackend === 'tela') {
         const fps = 24;
         const wantFrames = Math.max(73, Math.round((Number(shot.seconds) || 5) * fps));
@@ -4457,9 +4461,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               🎛 H3 工作流（默认 · bot+Pika6）
             </button>
             <button className={`bot-chip${videoBackend === 'tela' ? ' on' : ''}`} disabled={busy}
-              title="tela（本机 serve，Minimax H3 FL2VA + 4 步 turbo LoRA）：画质更实、皮肤布料细节清楚，参考图照抄；代价是不吃外部音频，口型不跟原曲，镜头时长按 17k+5 帧网格"
+              title="tela（本机 serve）：默认档 fl2va + Pika LoRA，画质实、参考图照抄，但这一档没有「音频→画面」条件层——音轨可以是原曲，嘴形不跟原曲走（要口型请用 H3 工作流的 bot+Pika6，或启动时切 TELA_PROFILE=pika6ref 走 ref2va，本机很慢）"
               onClick={() => { setVideoBackend('tela'); persist({ videoBackend: 'tela' }); }}>
-              ⚡ tela（画质对照）
+              ⚡ tela（画质对照 · 不锁口型）
             </button>
           </div>
           <div className="muted tiny-text mt4">

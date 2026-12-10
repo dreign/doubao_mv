@@ -489,7 +489,7 @@ function Canvas() {
           <div className="panel-title mt16">环境</div>
           <div className="env-list">
             <div><span>ComfyUI</span><b>{health?.comfy ? '已连接' : '未连接'}</b></div>
-            <div><span>tela</span><b>
+            <div title={tela?.profileNote ? `档位说明：${tela.profileNote}` : undefined}><span>tela</span><b>
               {tela
                 ? `${tela.serve?.up ? 'serve 在跑' : '未启动'} · ${tela.profile || '—'}${tela.steps ? ` ${tela.steps} 步` : ''}${tela.serve?.busy ? ` · 生成中 ${tela.serve.busy}` : ''}${tela.serve?.queue ? ` · 排队 ${tela.serve.queue}` : ''}`
                 : '未连接'}
