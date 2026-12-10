@@ -47,6 +47,7 @@ import {
 } from '../voiceover';
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, chainShort, stageShotSec, fmtSec,
+  STAGE_MICS, applyMic, type StageMic,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
   STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet, sceneBeatDuet,
   stageBeatEnChorus, applyChorus, STAGE_PLAIN_SCENE, stageSceneTextOf,
@@ -2145,6 +2146,14 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 背景陈设：乐队与 LED 大屏。默认都开（原来是写死在模板里的），关掉就把对应句子整段摘掉。 */
   const [stageBand, setStageBand] = useState(nodeData?.stageBand !== false);
   const [stageScreen, setStageScreen] = useState(nodeData?.stageScreen !== false);
+  /** 麦克风档位：inherit＝提示词不提任何麦（素材里有什么保住什么，默认）；
+   *  handheld / stand / lavalier / headset＝明确写一句形态描述，让模型按这个形态画。 */
+  const [stageMic, setStageMic] = useState<StageMic>(() => {
+    const v = String(nodeData?.stageMic || '');
+    return (['inherit', 'handheld', 'stand', 'lavalier', 'headset'] as string[]).includes(v) ? (v as StageMic) : 'inherit';
+  });
+  /** 非舞台画布不做麦克风档位（场景×动作画布沿用场景模板原样） */
+  const micArg: StageMic = stage ? stageMic : 'inherit';
   /** 表情控制：与「歌手身段」同时选中、同镜叠用（各自用时间种子随机，两个池互不重复）。默认开。 */
   const [stageFaces, setStageFaces] = useState(nodeData?.stageFaces !== false);
   /** 歌手机位池：切镜时在勾选的机位里逐镜随机（最近三镜不撞）。默认全选；旧节点没有这个字段时也按全选读。 */
@@ -2209,7 +2218,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 背景陈设收口：舞台画布按两个复选框摘掉乐队/大屏句（场景动作画布不做这件事）。
    *  必须排在双人改写之前——模板里的乐队句是单数原样，改写后措辞会变、摘不干净。 */
-  const stageSetOf = (p: string): string => (stage ? applyStageSet(p, stageBand, stageScreen) : p);
+  const stageSetOf = (p: string): string => (stage ? applyMic(applyStageSet(p, stageBand, stageScreen), stageMic) : p);
   /** 演唱形式收口：单人原样返回；对唱走 applyDuet；合唱先对唱再改成同向同步版。
    *  拆镜、重抽动作、逐镜重跑三处都用它，保证界面里看到的＝实际提交的那一段。 */
   const vocalize = (p: string): string => {
@@ -2570,10 +2579,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const pairs: SceneActionPair[] = sceneAct ? planSceneActions(n, planSeed, sceneDuet ? duetPickOpts : pickOpts) : [];
     // 舞台画布：动作与道具勾上即每镜都有，相邻两镜不撞
     // 关掉背景大屏后，「LED 大屏」这件现场道具会把屏幕又塞回画面：这一镜改抽其它道具，别把这一镜的道具留空
-    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn).map((b, i) => swapNoScreen(b, i, stageScreen)) : [];
+    const stageBeats = stage ? planStageBeats(n, planSeed, actionCat || STAGE_ACTION_CAT, stageActsOn, stagePropsOn, micArg).map((b, i) => swapNoScreen(b, i, stageScreen)) : [];
     // 双人：右边那位单独排一套动作（换一根盐），两人同一镜不会撞同一个招
     const stageBeatsR = stage && stageDuet
-      ? planStageBeats(n, (planSeed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, stageActsOn, false)
+      ? planStageBeats(n, (planSeed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, stageActsOn, false, micArg)
       : [];
     // 表情：与身段各自独立的时间种子（换一根盐），一轮内不重复、相邻不撞；双人同镜共用同一表情
     const stageFacesPlan = stage && stageFaces ? planStageFaces(n, (planSeed ^ 0x5bd1e995) >>> 0) : [];
@@ -3121,13 +3130,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   /** 按当前复选框重排整片：勾掉的那类元素直接清空；区间、种子、运镜不动 */
   const replanStage = (actsOn = stageActsOn, propsOn = stagePropsOn, seed = seed0, facesOn = stageFaces) => {
     if (!stage || !shots.length) return;
-    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn)
+    const plan = planStageBeats(shots.length, seed >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, propsOn, micArg)
       .map((b, i) => swapNoScreen(b, i, stageScreen));
     // 表情自排一套：同一根种子派生、独立盐，与身段互不干扰
     const planF = facesOn ? planStageFaces(shots.length, (seed ^ 0x5bd1e995) >>> 0) : [];
     // 双人：右边那位另排一套动作，两人同镜不撞招
     const planR = stageDuet
-      ? planStageBeats(shots.length, (seed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, false)
+      ? planStageBeats(shots.length, (seed ^ 0x9e3779b9) >>> 0, actionCat || STAGE_ACTION_CAT, actsOn, false, micArg)
       : [];
     const duetSizes = stageDuet ? STAGE_DUET_SIZES : undefined;
     const next = shots.map((s, i) => {
@@ -3152,7 +3161,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (!shots.length || !stage) return;
     const slots = shots.map((s, i) => (s.actionId ? i : -1)).filter((i) => i >= 0);
     if (!slots.length) return;
-    const acts = planStageActions(slots.length, freshSeed(), actionCat || STAGE_ACTION_CAT);
+    const acts = planStageActions(slots.length, freshSeed(), actionCat || STAGE_ACTION_CAT, micArg);
     const byIdx = new Map<number, ActionTemplate>();
     slots.forEach((idx, k) => { if (acts[k]) byIdx.set(idx, acts[k]); });
     const next = shots.map((s, i) => (byIdx.has(i) ? { ...s, ...applyStageAct(s, byIdx.get(i)!) } : s));
@@ -3165,7 +3174,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const shot = shots[idx];
     if (!shot || !stage || !shot.actionId) return;
     const used = shots.filter((_, i) => i !== idx).map((s) => s.actionId || '');
-    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || STAGE_ACTION_CAT);
+    const act = rerollStageAction((freshSeed() ^ (idx * 7919)) >>> 0, used, shot.actionId || '', actionCat || STAGE_ACTION_CAT, micArg);
     if (!act) return;
     const next = shots.map((s, i) => (i === idx ? { ...s, ...applyStageAct(s, act) } : s));
     setShots(next);
@@ -4524,7 +4533,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 → 每镜：{stagePlanText}
               </div>
               <div className="lib-head mt8">🎛 背景陈设</div>
-              <label className="bot-check" title="勾上＝主唱身后有一支正在演奏的现场乐队（鼓手、吉他、贝斯、键盘），乐手只做虚化背景不抢脸；不勾＝主唱身后只有灯光架、地台与烟雾，整片是独唱">
+              <label className="bot-check" title="勾上＝提示词里写一句「身后同一舞台有一支正在演奏的现场乐队」（鼓手、吉他、贝斯、键盘，乐手虚化不抢脸）；不勾＝换成空舞台句。这是提示词层、不改像素：锁景时你的背景图里本来就有乐队，勾掉也去不掉">
                 <input type="checkbox" checked={stageBand}
                   onChange={(e) => {
                     const v = e.target.checked;
@@ -4533,7 +4542,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🎸 背景乐队（身后同一舞台演奏）
               </label>
-              <label className="bot-check" title="勾上＝舞台后方有一面 LED 大屏 / 屏幕墙；不勾＝换成哑光布景板，画面里没有任何屏幕，避免屏上出现文字或杂乱画面">
+              <label className="bot-check" title="勾上＝提示词里写「舞台后方有一面 LED 大屏 / 屏幕墙」；不勾＝把各版 LED 墙的写法整段换成哑光布景板，避免屏上出现文字或杂乱画面。同样是提示词层：锁景时以你的背景图为准">
                 <input type="checkbox" checked={stageScreen}
                   onChange={(e) => {
                     const v = e.target.checked;
@@ -4542,8 +4551,26 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🖥 背景大屏（LED 墙 / 屏幕）
               </label>
+              <div className="lib-head mt8">🎤 麦克风形态（默认继承参考图）</div>
+              <div className="lib-chips">
+                {STAGE_MICS.map((m) => (
+                  <button key={m.id} className={`bot-chip${stageMic === m.id ? ' on' : ''}`} disabled={busy}
+                    title={m.note}
+                    onClick={() => { setStageMic(m.id); persist({ stageMic: m.id }); }}>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
               <div className="muted tiny-text mt4">
-                改这两项不重排分镜：已排镜直接点 ▶ 重跑就按新设置改写提示词；要整片统一就点「🎲 重排动作」或重新拆镜。
+                提示词只能「要」一个形态，改不到像素里已有的东西：素材本来就拿着麦、架着支架麦时，
+                <b>继承参考图</b> 最稳；只有要让素材换形态、或抠像把支架剔掉后想补回来，才选下面几档。
+                {stageKeepProps ? ' 已勾「保留原图道具」，抠像不剔支架，这几档只是再加一句提示词加强。' : ''}
+                {stageMic !== 'inherit' && stageMode === 'plate'
+                  ? ' 现在走锁景：支架若被抠像剔掉，模型会按提示词自己补一根，位置和比例与素材不会完全一致。'
+                  : ''}
+              </div>
+              <div className="muted tiny-text mt4">
+                改这三项不重排分镜：已排镜直接点 ▶ 重跑就按新设置改写提示词；要整片统一就点「🎲 重排动作」或重新拆镜。
                 {stageMode === 'plate'
                   ? ' 锁景时场地来自合成像素，这两项只能改提示词对场地的描述，能不能真去掉取决于背景图里有没有。'
                   : ''}

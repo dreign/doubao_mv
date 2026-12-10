@@ -37,6 +37,75 @@ export function lockHands(tpl: string): string {
     .replace(/She sings live into a handheld mic, mouth opening clearly on the lyrics, weight and head moving with the beat,?/gi, HANDS_LINE);
 }
 
+/* ───────────────────────── 麦克风 / 支架麦 ───────────────────────── */
+
+/** 麦克风档位。默认 `inherit`＝提示词里一个字都不提：H3 是图像先验驱动的，
+ *  文字点名道具会被像素顶回来（空手素材也每镜长出一只麦、手持麦被改成支架麦），
+ *  所以「素材里有什么就保住什么」才是默认；只有用户明确要换形态时才写进提示词。 */
+export type StageMic = 'inherit' | 'handheld' | 'stand' | 'lavalier' | 'headset';
+
+export const STAGE_MICS: { id: StageMic; label: string; note: string }[] = [
+  {
+    id: 'inherit',
+    label: '继承参考图（默认）',
+    note: '提示词不点名任何麦克风：素材手持麦、支架麦、领夹麦都原样保住，空手就不凭空长出来',
+  },
+  {
+    id: 'handheld',
+    label: '🎤 手持无线麦',
+    note: '明确写「无线手持麦停在嘴高、随手动」：素材本来就手持时最稳，能防模型把它改成支架麦',
+  },
+  {
+    id: 'stand',
+    label: '🎙 立式支架麦',
+    note: '写一根落地支架把电容麦送到嘴高：素材是支架麦时用；抠像把支架剔掉了也能靠提示词补回来',
+  },
+  {
+    id: 'lavalier',
+    label: '📎 领夹麦（双手空出）',
+    note: '小小一枚别在衣领、线沿衣襟垂下，双手全程空着——适合要跳舞、要用手势的镜',
+  },
+  {
+    id: 'headset',
+    label: '🎧 头戴耳麦（双手空出）',
+    note: '细杆绕过一侧脸颊、麦头贴嘴角，双手空着；适合高机位近景与需要大幅身段的镜',
+  },
+];
+
+/** 各档位的英文句（模板是全英文，中文会被 H3 当台词念出来）。刻意不带单数人称代词，
+ *  双人改写后照样成立。 */
+export const MIC_LINES: Record<Exclude<StageMic, 'inherit'>, string> = {
+  handheld:
+    'A wireless handheld vocal mic stays at mouth height the whole shot, its capsule pointed at the lips, '
+    + 'the hand and the mic moving together as one piece.',
+  stand:
+    'A floor-standing mic stand rises beside the singer, its boom arm bringing the condenser capsule to mouth height the whole shot, '
+    + 'the base planted on the floor and the stand never drifting.',
+  lavalier:
+    'A small lavalier mic sits clipped to the collar with its cable running down the jacket; both hands stay free the whole shot.',
+  headset:
+    'A slim headset mic frames one cheek with its boom ending just beside the lips; both hands stay free the whole shot.',
+};
+
+/**
+ * 麦克风档位收口：先把旧的麦克风句整段摘掉，再按档位插一句（幂等，跑两遍不会叠加）。
+ * 有 `{story}` 占位符就插在它前面（保持在「人物/场地」之后、「动作」之前），
+ * 没有就补在句尾。默认档位与模板原状完全一致（只做了同样的空格清理）。
+ */
+export function applyMic(prompt: string, mic: StageMic = 'inherit'): string {
+  let t = prompt;
+  for (const k of Object.keys(MIC_LINES) as (keyof typeof MIC_LINES)[]) {
+    t = t.split(MIC_LINES[k]).join(' ');
+  }
+  if (mic === 'inherit') return t.replace(/\s{2,}/g, ' ').trim();
+  const line = MIC_LINES[mic] || '';
+  if (!line) return t.replace(/\s{2,}/g, ' ').trim();
+  t = t.includes('{story}')
+    ? t.replace('{story}', `${line} {story}`)
+    : `${t.trim()} ${line}`;
+  return t.replace(/\s{2,}/g, ' ').trim();
+}
+
 /** 舞台画布默认动作类别＝歌手身段（微动作）；
  *  舞蹈律动仍在池里，想拍副歌爆点的那几镜可以在界面上切过去 */
 export const STAGE_ACTION_CAT = 'vocal';
@@ -180,11 +249,12 @@ export function planStageBeats(
   actionCat = STAGE_ACTION_CAT,
   useActs = true,
   useProps = true,
+  mic: StageMic = 'inherit',
 ): { act: ActionTemplate | null; prop: StageProp | null }[] {
   const count = Math.max(1, Math.floor(n) || 1);
   const actFlags = useActs ? everyFlag(count) : Array.from({ length: count }, () => false);
   const propFlags = useProps ? everyFlag(count) : Array.from({ length: count }, () => false);
-  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat) : [];
+  const actPool = useActs ? planStageActions(actFlags.filter(Boolean).length, seed, actionCat, mic) : [];
   const props = useProps ? planStageProps(count, seed) : Array.from({ length: count }, () => null);
   let ai = 0;
   return Array.from({ length: count }, (_, i) => ({
@@ -194,9 +264,9 @@ export function planStageBeats(
 }
 
 /** 排 n 镜的动作：一轮内每个动作用一次，相邻两镜不撞招（与场景×动作画布同一套规则） */
-export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT): ActionTemplate[] {
+export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTION_CAT, mic: StageMic = 'inherit'): ActionTemplate[] {
   const count = Math.max(1, Math.floor(n) || 1);
-  const pool = actionsForStage(actionCat);
+  const pool = actionsForStage(actionCat, mic);
   if (!pool.length) return [];
   if (pool.length === 1) return Array.from({ length: count }, () => pool[0]);
   const rand = motionRand(seed + 5813);
@@ -216,9 +286,12 @@ export function planStageActions(n: number, seed: number, actionCat = STAGE_ACTI
   return out;
 }
 
-/** 舞台池：把依赖麦架的动作按档位剔掉（麦克风不是「支架」时「扶麦架」根本演不出来） */
-export function actionsForStage(actionCat = STAGE_ACTION_CAT): ActionTemplate[] {
-  return actionsOf(actionCat || STAGE_ACTION_CAT);
+/** 舞台池：按麦克风档位剔掉演不出来的动作（麦克风不是「手持」时「举麦」动作凭空举一只手）。 */
+export function actionsForStage(actionCat = STAGE_ACTION_CAT, mic: StageMic = 'inherit'): ActionTemplate[] {
+  const pool = actionsOf(actionCat || STAGE_ACTION_CAT);
+  if (mic === 'inherit' || mic === 'handheld') return pool;
+  // 支架 / 领夹 / 头戴：手里没有麦可举，含 mic 的动作整条剔掉（schema 里只有「举手举麦」一条）
+  return pool.filter((a) => !/\bmic\b|举麦|拿麦|握麦/i.test(`${a.id} ${a.name} ${a.en}`));
 }
 
 /** 单镜重抽动作：避开本镜原动作，也尽量避开同片已用过的 */
@@ -227,8 +300,9 @@ export function rerollStageAction(
   usedIds: string[],
   avoidId: string,
   actionCat = STAGE_ACTION_CAT,
+  mic: StageMic = 'inherit',
 ): ActionTemplate | null {
-  const pool = actionsForStage(actionCat);
+  const pool = actionsForStage(actionCat, mic);
   if (!pool.length) return null;
   const rand = motionRand(seed);
   const fresh = pool.filter((a) => a.id !== avoidId && !usedIds.includes(a.id));
