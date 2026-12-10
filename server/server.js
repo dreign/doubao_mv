@@ -284,9 +284,16 @@ async function api(req, res, url) {
     const b = await readBody(req);
     try {
       const { workflows } = await listWorkflowOptions();
+      // 默认链 bot+Pika6 的 VRGDG_AudioDrive 必须有音频喂进去；这一镜没音频就落到同权重的
+      // 无音频快链，否则 AudioCrop 会裁出 0 长度音频、H3 报 cannot reshape tensor of 0 elements
+      let wfId = b.workflowId;
+      if (!b.audio && /^Minimax\+H3\+bot\+Pika6$/i.test(String(wfId))) {
+        wfId = 'video_pika_h3_fl2va_pika6';
+        console.log(`[wf] ${b.workflowId} 需要音频，本镜无音频 → 回落 ${wfId}`);
+      }
       const runId = wfLib.startRun({
         workflows, runStore: wfRuns, outputsDir: OUTPUTS,
-        workflowId: b.workflowId,
+        workflowId: wfId,
         image: b.image || null, image2: b.image2 || null, audio: b.audio || null, video: b.video || null,
         prompt: b.prompt || '', seed: Number(b.seed),
         width: Number(b.width) || 0, height: Number(b.height) || 0, frames: Number(b.frames) || 0,

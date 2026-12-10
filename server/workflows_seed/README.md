@@ -4,6 +4,9 @@
 可以直接拖进 ComfyUI 界面打开、改、另存；MVCanvas 启动时会挑缺的那几个铺到
 `~/ComfyUI-Installs/ComfyUI/ComfyUI/user/default/workflows/`，不覆盖你改过的同名文件。
 
+**全画布默认链＝`Minimax+H3+bot+Pika6`**（舞台画布的「模型链」下拉也以它为第一项）。这一镜没有音频时，
+前端与服务端都会自动落 `video_pika_h3_fl2va_pika6`（同权重、只摘 AudioDrive），因为 AudioDrive 必须有音频喂。
+
 ## 四个主选项 + 两条补充
 
 | 文件 | 画布里的选项 | 节点 | 槽位 | 真机实测（736×1280 / 124 帧） |

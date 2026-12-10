@@ -46,7 +46,7 @@ import {
   VO_KIND_CN, type VoKind, type VoKindMode, type VoScene,
 } from '../voiceover';
 import {
-  DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, stageShotSec, fmtSec,
+  DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, chainShort, stageShotSec, fmtSec,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
   STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet, sceneBeatDuet,
   stageBeatEnChorus, applyChorus, STAGE_PLAIN_SCENE, stageSceneTextOf,
@@ -2019,12 +2019,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
 
   // 舞台画布：pi-H3 4 步链（4 步 DWD 适配器），故事概要不再是输入，每镜由「运镜 + 偶发舞蹈动作 + 偶发道具」拼成
   // 2026-12 复测：VRGDG 包（v10.0.12，含 MiniMaxH3AudioDrive）本机已装且已注册，
-  // bot / FLF+Pika6 系列 34 节点全齐 —— 默认仍是全绿的两条，但带音频的镜会切到 bot+Pika6（AudioDrive 原生锁口型）
-  // 无音频默认换成 fl2va+Pika6：同权重同 LoRA 只摘掉 AudioDrive，3 秒镜 99s（ref2va 要 168s，且会丢支架麦）
-  const DEFAULT_R2V = 'video_pika_h3_fl2va_pika6';
-  const DEFAULT_FLF = 'minimax_img_flf_video';
-  // 带音频入口、能拿原曲驱动口型的链（AudioDrive 已装，实测 184s / 736x1280 / 124 帧 / 音轨 44.1k 直通）
+  // bot / FLF+Pika6 系列 34 节点全齐 —— 所有画布默认走 bot+Pika6（AudioDrive 原生锁口型 + 音轨直通）
+  // 无音频的镜自动落到同权重的 fl2va+Pika6（只摘 AudioDrive，3 秒镜 99s），别让 AudioCrop 吃空音频
   const AUDIO_R2V = 'Minimax+H3+bot+Pika6';
+  const NO_AUDIO_R2V = 'video_pika_h3_fl2va_pika6';
+  const DEFAULT_R2V = AUDIO_R2V;
+  const DEFAULT_FLF = 'minimax_img_flf_video';
   const storedWf = String(nodeData?.workflowId || '');
   const storyWfId = storyChain === 'pika' ? DEFAULT_R2V : 'Minimax+H3+bot+piH3-DWD2';
   const workflowId = String(storedWf || (stage || voice ? DEFAULT_R2V : story ? storyWfId : (pika || sceneAct) ? DEFAULT_R2V : DEFAULT_R2V));
@@ -2039,7 +2039,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const [useSec, setUseSec] = useState(String(nodeData?.useSeconds ?? ''));
   const [count, setCount] = useState(String(nodeData?.shotCount ?? ''));
   const [mp, setMp] = useState(Number(nodeData?.megapixels ?? (stage ? 0.92 : 0.6)));
-  const [steps, setSteps] = useState(Number(nodeData?.steps ?? (stage ? 4 : pika || storyChain === 'pika' || sceneAct || voice ? 6 : story ? 2 : 4)));
+  const [steps, setSteps] = useState(Number(nodeData?.steps ?? (stage ? 6 : pika || storyChain === 'pika' || sceneAct || voice ? 6 : story ? 2 : 4)));
   const [aspect, setAspect] = useState(String(nodeData?.aspect ?? '9:16 (Portrait Widescreen)'));
   const [seed0, setSeed0] = useState(Number(nodeData?.baseSeed ?? params.seed ?? freshSeed()));
   const [tpl, setTpl] = useState((() => {
@@ -3246,7 +3246,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           </select>
           <div className="muted tiny-text mt4">
             {VIDEO_STYLES.length} 种风格；随机模式下前三镜必是三种不同风格，之后相邻不重复。
-            风格要靠 <b>6 步链（Pika6，默认）</b> 才咬得住：2/4 步草稿会把风格压回写实（实测）。
+            风格要靠 <b>6 步链（bot+Pika6，全画布默认）</b> 才咬得住：2/4 步草稿会把风格压回写实（实测）。
             {shots.length ? ' 已排镜头会立刻换风格，但要重跑才出片。' : ' 先选风格再拆镜。'}
           </div>
         </>
@@ -3783,10 +3783,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 首尾帧交给 minimax_img_flf_video（两个 LoadImage 正好放首帧、尾帧）
       // 原曲驱动口型：本镜有音频、且当前工作流本身不带音频入口时，切到 bot+Pika6
       // （MiniMaxH3ReferenceToVideo → VRGDG_MiniMaxH3AudioDrive 锁口型 → VHS 直接吃同一条音轨）
+      // 反过来：默认链 bot+Pika6 的 AudioDrive 必须有音频喂，这一镜没歌就落到同权重的 fl2va+Pika6
       const AUDIO_CAPABLE_WF = /bot|数字人|LipSync|多图参考|工作流合集|mv_audio_sing/;
-      const wfForShot = (shotAudio && !AUDIO_CAPABLE_WF.test(workflowId))
-        ? AUDIO_R2V
-        : (story && submitImage2) ? DEFAULT_FLF : workflowId;
+      const wfForShot = (!shotAudio && /^Minimax\+H3\+bot\+Pika6$/i.test(workflowId))
+        ? NO_AUDIO_R2V
+        : (shotAudio && !AUDIO_CAPABLE_WF.test(workflowId)) ? AUDIO_R2V
+          : (story && submitImage2) ? DEFAULT_FLF : workflowId;
       const audioSec = Number(shot.seconds) || 5;
       const { runId } = await api.runWorkflow({
         workflowId: wfForShot,
@@ -4402,7 +4404,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       {(sceneAct || stage) && (
         <>
           <div className="muted tiny-text mt4" title="舞台画布与故事画布、场景×动作画布的链互不覆盖">
-            模型链：<b>{workflowId}</b>（{stage ? stageChain(workflowId).short : 'Pika6 6步'}，产物前缀 <b>{storyPrefix}</b> ）
+            模型链：<b>{workflowId}</b>（{chainShort(workflowId)}，产物前缀 <b>{storyPrefix}</b> ）
           </div>
           {stage && (
             <label className="bot-line" title="四条链都吃「图1 人物 + 图2 舞台 + 音频驱动口型」；只是速度与侧重不同，切换后已排镜头的区间/种子/运镜不变，只影响生成">
@@ -4432,9 +4434,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="lib-head mt8">🎞 出片引擎</div>
           <div className="lib-chips">
             <button className={`bot-chip${videoBackend === 'h3' ? ' on' : ''}`} disabled={busy}
-              title="ComfyUI 里的 H3 工作流（默认）：能拿原曲锁口型（VRGDG AudioDrive）、能首尾帧；带音频的镜会自动切 bot+Pika6"
+              title="默认链 bot+Pika6（AudioDrive 锁口型、成片音轨直通原曲）：所有画布默认走它；这一镜没有音频时自动落 fl2va+Pika6"
               onClick={() => { setVideoBackend('h3'); persist({ videoBackend: 'h3' }); }}>
-              🎛 H3 工作流（默认 · 口型）
+              🎛 H3 工作流（默认 · bot+Pika6）
             </button>
             <button className={`bot-chip${videoBackend === 'tela' ? ' on' : ''}`} disabled={busy}
               title="tela（本机 serve，Minimax H3 FL2VA + 4 步 turbo LoRA）：画质更实、皮肤布料细节清楚，参考图照抄；代价是不吃外部音频，口型不跟原曲，镜头时长按 17k+5 帧网格"
@@ -4445,7 +4447,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           <div className="muted tiny-text mt4">
             {videoBackend === 'tela'
               ? <>当前＝tela：参考图内联提交，每镜按秒数换算帧数（8 秒＝192 帧，正好在网格上）；720P 5 秒实测约 4 分钟、8 秒约 6~7 分钟。tela 与 ComfyUI 抢显存，开跑前会先让 ComfyUI 卸模型。tela 没有首尾帧端口与音频入口，手型/口型都不跟原曲。</>
-              : <>当前＝H3 工作流（ComfyUI，默认）：支持原曲驱动口型与首尾帧。带音频的镜自动切 bot+Pika6（AudioDrive 锁口型、音轨直通），没音频的镜走 ref2va 或首尾帧链。</>}
+              : <>当前＝H3 工作流（ComfyUI，默认）：所有画布默认链是 <b>bot+Pika6</b>（VRGDG AudioDrive 锁口型、成片音轨直通原曲）。这一镜没有音频时自动落 fl2va+Pika6（同权重、99s/3秒）；故事画布烧图后走首尾帧链。</>}
           </div>
 
           <div className="bot-stat" style={{ marginTop: 8 }}>

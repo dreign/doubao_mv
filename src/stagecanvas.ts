@@ -58,11 +58,11 @@ export type StageChain = {
 export const STAGE_CHAINS: StageChain[] = [
   {
     id: 'Minimax+H3+bot+Pika6',
-    label: 'Pika6 Flex 6步（默认，口型最准）',
-    short: 'Pika6',
+    label: 'bot+Pika6 · 6步（默认）',
+    short: 'bot+Pika6',
     steps: 6,
     factor: 1.0,
-    note: 'Pika Flex + 6 步 ManualSigmas，写实与口型最稳，6 步是这个 LoRA 的训练调度，不要再加步数',
+    note: 'fl2va pruned 权重 + Pika Flex LoRA + 6 步 ManualSigmas，VRGDG AudioDrive 锁口型、成片音轨直通原曲。3 秒镜实测 107s，5 秒镜约 184s',
   },
   {
     id: 'Minimax+H3+bot+piH3-DWD4',
@@ -70,7 +70,7 @@ export const STAGE_CHAINS: StageChain[] = [
     short: 'pi 4步',
     steps: 4,
     factor: 0.56,
-    note: '4 步 pi-Flow + 4-step DWD 适配器，慢但细节最稳，适合成片',
+    note: '4 步 pi-Flow + 4-step DWD 适配器，慢但细节最稳，适合成片；同样带 AudioDrive 口型',
   },
   {
     id: 'Minimax+H3+bot+piH3-DWD2',
@@ -82,16 +82,27 @@ export const STAGE_CHAINS: StageChain[] = [
   },
   {
     id: 'Minimax+H3+bot',
-    label: 'H3 原生 bot 4步（通用）',
-    short: 'H3 4步',
+    label: 'Singularity v2 · 4步（换画风基准）',
+    short: 'Singularity',
     steps: 4,
     factor: 0.5,
-    note: '原生 H3 ReferenceToVideo + beta 4 步调度，最快，风格偏原模型',
+    note: 'UNET 换成 Minimax-h3_Singularity_ref2va_v2_int8，脸更干净偏偶像感；换脸/换装明显，只作 A/B 对照',
   },
 ];
 
 export function stageChain(id: string): StageChain {
-  return STAGE_CHAINS.find((c) => c.id === id) || STAGE_CHAINS[0]; // 默认链＝Pika6 6步
+  return STAGE_CHAINS.find((c) => c.id === id) || STAGE_CHAINS[0]; // 默认链＝bot+Pika6
+}
+
+/** 任意工作流 id → 界面上显示的链名（舞台画布读 STAGE_CHAINS，其余画布走这张表） */
+export function chainShort(id: string): string {
+  const c = STAGE_CHAINS.find((x) => x.id === id);
+  if (c) return c.short;
+  if (/fl2va_pika6/i.test(id)) return 'fl2va+Pika6';
+  if (/FLF\+Pika6/i.test(id)) return 'FLF+Pika6';
+  if (/flf_video/i.test(id)) return '首尾帧';
+  if (/ref2va/i.test(id)) return 'ref2va';
+  return id;
 }
 
 /** 单镜预估秒数（与节点内标定同一套公式，px 以 0.6MP 为基准）：
