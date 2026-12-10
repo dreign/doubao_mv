@@ -12,6 +12,25 @@ import { createRequire } from 'node:module';
 
 const require_ = createRequire(import.meta.url);
 const wfLib = require_('./workflow_lib.cjs');
+
+// ── 工作流种子 ──────────────────────────────────────────────────────────────
+// server/workflows_seed/*.json 就是这几张画布用到的标准 ComfyUI 工作流（UI 格式，可直接在
+// ComfyUI 里打开改）。换机或重装后 workflows 目录可能空，启动时补一份；只补缺，
+// 不覆盖你已经在 ComfyUI 里改过的同名文件（要覆盖走 POST /api/workflows/seed {force:true}）。
+const SEED_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'workflows_seed');
+function seedWorkflows(force = false) {
+  const target = (wfLib.workflowDirs && wfLib.workflowDirs()[0]) || '';
+  const seeded = [];
+  const skipped = [];
+  if (!SEED_DIR || !target || !fs.existsSync(SEED_DIR) || !fs.existsSync(target)) return { target, seeded, skipped };
+  for (const f of fs.readdirSync(SEED_DIR).filter((x) => x.toLowerCase().endsWith('.json'))) {
+    const dst = path.join(target, f);
+    if (!force && fs.existsSync(dst)) { skipped.push(f); continue; }
+    try { fs.copyFileSync(path.join(SEED_DIR, f), dst); seeded.push(f); } catch { skipped.push(f); }
+  }
+  return { target, seeded, skipped };
+}
+
 const presets = require_('./presets.cjs');
 const { stitch } = require_('./stitch.cjs');
 const { compositeStage, cutoutOnGray } = require_('./stage_composite.cjs');
@@ -184,6 +203,17 @@ async function api(req, res, url) {
     try {
       const data = await listWorkflowOptions(url.searchParams.get('refresh') === '1');
       return ok(res, data);
+    } catch (e) { return fail(res, e.message); }
+  }
+
+  // 把手里的标准工作流（server/workflows_seed）铺到 ComfyUI 的 workflows 目录：
+  // 默认只补缺，body.force=true 时才覆盖同名文件（用于把线上改坏的版本拉回基准）
+  if (p === '/api/workflows/seed' && req.method === 'POST') {
+    try {
+      const body = await readBody(req).catch(() => ({}));
+      const r = seedWorkflows(!!(body && body.force));
+      wfScanCache = { at: 0, data: null }; // 作废扫描缓存（别把对象置 null，下游会读 .data）
+      return ok(res, r);
     } catch (e) { return fail(res, e.message); }
   }
 
@@ -659,4 +689,8 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`MV Canvas running at http://127.0.0.1:${PORT}`);
   console.log(`workspace: ${WORKSPACE}`);
+  try {
+    const s = seedWorkflows();
+    console.log(`工作流种子 → ${s.target}：新增 ${s.seeded.length}，已存在 ${s.skipped.length}`);
+  } catch (e) { console.log(`工作流种子失败：${e.message}`); }
 });
