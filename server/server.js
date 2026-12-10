@@ -262,6 +262,7 @@ async function api(req, res, url) {
         width: Number(b.width) || 0, height: Number(b.height) || 0, frames: Number(b.frames) || 0,
         patch: b.patch || null, outputName: b.outputName || '',
         image2Twice: !!b.image2Twice, refImageSize: b.refImageSize || null,
+        audioStart: Number(b.audioStart) || 0, audioSeconds: Number(b.audioSeconds) || 0,
       });
       return ok(res, { runId });
     } catch (e) { return fail(res, e.message); }

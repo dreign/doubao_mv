@@ -3,12 +3,15 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { randomBytes } = require('crypto');
 
 const HOME = os.homedir();
 const COMFY_URL = process.env.COMFY_URL || 'http://127.0.0.1:8188';
 const COMFY_INPUT = process.env.COMFY_INPUT || path.join(HOME, 'ComfyUI-Shared', 'input');
 const COMFY_OUTPUT = process.env.COMFY_OUTPUT || path.join(HOME, 'ComfyUI-Shared', 'output');
+const FFMPEG_BIN = process.env.FFMPEG_BIN
+  || path.join(process.env.FFMPEG_DIR || 'D:\\ai\\ffmpeg\\bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
 
 /**
  * 默认扫描目录：ComfyUI 用户工作流目录。
@@ -445,6 +448,23 @@ function createRunStore(baseDir) {
   };
 }
 
+/** 从音频里切一段（毫秒级 seek + mp3 重编码，ComfyUI 的 LoadAudio 认 mp3/wav） */
+function clipAudio(src, startSec, durSec, outDir) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const dur = Math.max(1, Math.min(15, Number(durSec) || 5));
+  const st = Math.max(0, Number(startSec) || 0);
+  const out = path.join(outDir, `clip_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}.mp3`);
+  execFileSync(FFMPEG_BIN, [
+    '-y', '-v', 'error',
+    '-ss', String(st), '-t', String(dur),
+    '-i', src,
+    '-vn', '-c:a', 'libmp3lame', '-ar', '44100', '-ac', '2',
+    out,
+  ], { timeout: 120000 });
+  if (!fs.existsSync(out) || fs.statSync(out).size < 1024) throw new Error('切出来的音频是空的');
+  return out;
+}
+
 /**
  * 启动一次工作流运行（立即返回 runId，后台异步执行并持续写 state.json）。
  * @param opts { workflows, runStore, outputsDir, mediaBase, workflowId, image, image2, audio, video,
@@ -454,6 +474,7 @@ function startRun(opts) {
   const {
     workflows, runStore, outputsDir, workflowId,
     image, image2, image2Twice, audio, video, prompt, seed, width, height, frames, patch, outputName, refImageSize, ttlSeconds = 3600,
+    audioStart, audioSeconds,
   } = opts;
 
   const wf = workflows.find((w) => w.id === workflowId);
@@ -509,10 +530,21 @@ function startRun(opts) {
       const extraPics = picNames.length > detected.slots.image.length
         ? picNames.slice(detected.slots.image.length)
         : [];
-      if (audio && detected.slots.audio.length && fs.existsSync(audio)) {
-        const name = await copyToComfyInput(audio);
+      // 原曲驱动口型：只把本镜要用的那一段切出来（H3 的音频条件要求 2~15 秒，
+      // 整首歌喂进去会被 reject；同时切片长度＝本镜时长，音画才对得上）
+      let audioPath = audio;
+      if (audio && fs.existsSync(audio) && Number(audioSeconds) > 0) {
+        try {
+          audioPath = clipAudio(audio, audioStart, audioSeconds, path.join(outputsDir, 'audio_clips'));
+          log(`原曲切片 ${Number(audioStart) || 0}s → +${Number(audioSeconds)}s（${path.basename(audioPath)}）`);
+        } catch (e) {
+          log(`⚠ 切音频失败，退回整段：${e.message}`);
+        }
+      }
+      if (audioPath && detected.slots.audio.length && fs.existsSync(audioPath)) {
+        const name = await copyToComfyInput(audioPath);
         detected.slots.audio.forEach((s) => put(s.node, s.input, name));
-        log(`音频 → ${name}`);
+        log(`音频 → ${name}（驱动口型）`);
       }
       if (video && detected.slots.video.length && fs.existsSync(video)) {
         const name = await copyToComfyInput(video);
@@ -531,7 +563,12 @@ function startRun(opts) {
       }
       for (const [k, list] of [['width', detected.slots.width], ['height', detected.slots.height]]) {
         const v = Number(k === 'width' ? width : height);
-        if (Number.isFinite(v) && v > 0) list.forEach((s) => put(s.node, s.input, Math.floor(v)));
+        if (Number.isFinite(v) && v > 0 && list.length) {
+          // H3 全体节点的硬约束：边长必须 32 的倍数（720 这种会被节点直接 reject）
+          const av = Math.round(v / 32) * 32;
+          if (av !== Math.round(v)) log(`${k} ${Math.round(v)} → ${av}（对齐 32 的倍数）`);
+          list.forEach((s) => put(s.node, s.input, av));
+        }
       }
       if (Number.isFinite(Number(frames)) && Number(frames) > 0 && detected.slots.frames && detected.slots.frames.length) {
         const want = Math.floor(Number(frames));
@@ -553,7 +590,7 @@ function startRun(opts) {
       }
 
       setStage('转换工作流', 0.08);
-      const { prompt: apiPrompt, missing, dropped, cutFrom, filled } = toApiPrompt(ui, oi, overrides, { noAudio: !audio });
+      const { prompt: apiPrompt, missing, dropped, cutFrom, filled } = toApiPrompt(ui, oi, overrides, { noAudio: !audioPath });
       const nodeCount = Object.keys(apiPrompt).length;
       if (!nodeCount) throw new Error('工作流转换后没有可执行节点');
       log(`已转换 ${nodeCount} 个节点${missing.length ? `，跳过未安装类：${missing.join(',')}` : ''}`);
@@ -700,5 +737,5 @@ function startRun(opts) {
 module.exports = {
   workflowDirs, listWorkflows, detectSlots, describeNodes, specsFor, readWidgets,
   toApiPrompt, objectInfo,
-  createRunStore, startRun, extractOutputs, comfyJson, COMFY_INPUT, COMFY_OUTPUT, COMFY_URL,
+  createRunStore, startRun, extractOutputs, comfyJson, clipAudio, COMFY_INPUT, COMFY_OUTPUT, COMFY_URL,
 };

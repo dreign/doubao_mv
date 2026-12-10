@@ -83,6 +83,8 @@ export const api = {
     image2Twice?: boolean;
     /** H3 ref2v 参考图保真档位：match（默认，快）/ max（短边 2048，更保真但更慢） */
     refImageSize?: 'match' | 'max';
+    /** 原曲驱动口型：从 audio 的第几秒切、切多长（服务端用 ffmpeg 切段后喂 LoadAudio） */
+    audioStart?: number; audioSeconds?: number;
   }) => request<{ runId: string }>('/api/workflows/run', { method: 'POST', body: JSON.stringify(payload) }),
 
   /** 舞台画布：把人物合成进背景图，返回合成图路径（同一套素材服务端有缓存）；fgScale=人物占画面高度比例 */

@@ -3780,12 +3780,20 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 首尾帧模式必须走 FL2VA 链（ImageToVideo 的 first_frame/last_frame），
       // 普通 ref2v 链没有 last_frame 端口；两帧都备齐了才切，没备齐就用原工作流单帧跑
       // 首尾帧交给 minimax_img_flf_video（两个 LoadImage 正好放首帧、尾帧）
-      const wfForShot = (story && submitImage2) ? DEFAULT_FLF : workflowId;
+      // 原曲驱动口型：本镜有音频、且当前工作流本身不带音频入口时，切到 mv_audio_sing
+      // （LoadAudio → MiniMaxH3AudioConditioningT8 → DualClockSamplerT8 → AVDecodeT8，音画同源）
+      const AUDIO_CAPABLE_WF = /bot|数字人|LipSync|多图参考|工作流合集|mv_audio_sing/;
+      const wfForShot = (shotAudio && !AUDIO_CAPABLE_WF.test(workflowId))
+        ? 'mv_audio_sing'
+        : (story && submitImage2) ? DEFAULT_FLF : workflowId;
+      const audioSec = Number(shot.seconds) || 5;
       const { runId } = await api.runWorkflow({
         workflowId: wfForShot,
         image: submitImage,
         image2: submitImage2,
         audio: shotAudio,
+        audioStart: shotAudio ? parseClock(shot.start) : 0,
+        audioSeconds: shotAudio ? audioSec : 0,
         prompt: submitPrompt,
         seed,
         width: params.width,
