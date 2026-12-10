@@ -106,6 +106,92 @@ export function applyMic(prompt: string, mic: StageMic = 'inherit'): string {
   return t.replace(/\s{2,}/g, ' ').trim();
 }
 
+/* ───────────────────────── 乐器（吉他 + 支架麦） ───────────────────────── */
+
+/** 乐器档位：`inherit` 默认（提示词不提，素材自带吉他就保住）；其余三档会把
+ *  「吉他 + 落地支架麦」写进去——当年模板里写死的 `guitar and mic stand` 就是这一句，
+ *  因为删不掉才改成选项：要自弹自唱才勾，勾了手就不再空着。 */
+export type StageInstrument = 'inherit' | 'guitar-stand' | 'guitar' | 'eguitar-stand';
+
+export const STAGE_INSTRUMENTS: { id: StageInstrument; label: string; note: string }[] = [
+  {
+    id: 'inherit',
+    label: '继承参考图（默认）',
+    note: '不写任何乐器：素材抱着琴就保住琴，空手就空手，不会凭空长出一把吉他',
+  },
+  {
+    id: 'guitar-stand',
+    label: '🎸 木吉他 + 支架麦',
+    note: '原版 guitar and mic stand：木吉他挂背带、琴身贴胯，落地支架把电容麦送到嘴高，双手在琴上（自弹自唱）',
+  },
+  {
+    id: 'guitar',
+    label: '🎸 木吉他（无麦）',
+    note: '只要琴：双手都在琴上，不写麦；适合纯演奏镜或后期配唱',
+  },
+  {
+    id: 'eguitar-stand',
+    label: '⚡ 电吉他 + 支架麦',
+    note: '电吉他挂背带、琴身贴胯，落地支架麦送到嘴高；音色与外观按电琴走，适合摇滚段落',
+  },
+];
+
+/** 乐器句（全英文，不带单数人称代词，双人改写后仍成立） */
+export const INSTRUMENT_LINES: Record<Exclude<StageInstrument, 'inherit'>, string> = {
+  'guitar-stand':
+    'A steel-string acoustic guitar hangs from a strap across the chest, its body steady against the hip and the neck angled up, '
+    + 'and a floor-standing mic stand brings its capsule to mouth height beside the fretboard.',
+  guitar:
+    'A steel-string acoustic guitar hangs from a strap across the chest, its body steady against the hip and the neck angled up, '
+    + 'both hands working the strings.',
+  'eguitar-stand':
+    'A solid-body electric guitar hangs from a strap across the chest, its body steady against the hip and the neck angled up, '
+    + 'and a floor-standing mic stand brings its capsule to mouth height beside the pickups.',
+};
+
+/** 抱着乐器时的手部句：不能再用「保持原来手势」——那只手要按弦，写死原手位会同时要求两件事，
+ *  模型折中的结果就是多出一把琴或一只飘着的手。所以乐器档把整句换掉。 */
+export const INSTRUMENT_HANDS_LINE =
+  'Both hands stay on the instrument in a natural playing grip for the whole shot — the fretting hand on the neck, '
+  + 'the other hand on the strings or the pick — the instrument staying against the body, never changing size or shape, never duplicated. '
+  + 'Nothing else enters the frame.';
+
+/** 双人版（两人各一把琴） */
+export const INSTRUMENT_HANDS_LINE_DUET =
+  'Each singer keeps her own hands on her own instrument in a natural playing grip for the whole shot — '
+  + 'one hand on the neck, the other on the strings or the pick — each instrument staying with its own player, '
+  + 'never swapping, never duplicated. Nothing else enters the frame.';
+
+/**
+ * 乐器档位收口：默认档只做清理；选了乐器就
+ *  ① 摘掉麦克风形态句（手在琴上，麦只能是支架，由乐器句自带）；
+ *  ② 把「保持原手位」的手部句换成「双手在琴上」的演奏句（填过槽的、没填过槽的都处理）。
+ * 幂等：同一段提示词跑两遍不会叠加句子。
+ */
+export function applyInstrument(prompt: string, inst: StageInstrument = 'inherit'): string {
+  let t = prompt;
+  for (const k of Object.keys(INSTRUMENT_LINES) as (keyof typeof INSTRUMENT_LINES)[]) {
+    t = t.split(INSTRUMENT_LINES[k]).join(' ');
+  }
+  if (inst === 'inherit') {
+    // 清干净之后可能留下「… . . …」这种残迹
+    return t.replace(/\s{2,}/g, ' ').replace(/\.\s*\./g, '.').trim();
+  }
+  const line = INSTRUMENT_LINES[inst] || '';
+  if (!line) return t.replace(/\s{2,}/g, ' ').trim();
+  // ① 麦克风形态句与乐器冲突（除非本来就是支架麦，但句子重复也不好），一律摘掉
+  for (const k of Object.keys(MIC_LINES) as (keyof typeof MIC_LINES)[]) {
+    t = t.split(MIC_LINES[k]).join(' ');
+  }
+  // ② 手部句换成演奏版：先换已填充的常量，再把尚未填槽的 {hands} 直接写成演奏句
+  t = t.split(DUET_HANDS_LINE).join(INSTRUMENT_HANDS_LINE_DUET);
+  t = t.split(HANDS_LINE).join(INSTRUMENT_HANDS_LINE);
+  t = t.replace(/\{hands\}/g, INSTRUMENT_HANDS_LINE);
+  // ③ 乐器句插在 {story} 前（没有占位符就补在句尾）
+  t = t.includes('{story}') ? t.replace('{story}', `${line} {story}`) : `${t.trim()} ${line}`;
+  return t.replace(/\s{2,}/g, ' ').trim();
+}
+
 /** 舞台画布默认动作类别＝歌手身段（微动作）；
  *  舞蹈律动仍在池里，想拍副歌爆点的那几镜可以在界面上切过去 */
 export const STAGE_ACTION_CAT = 'vocal';
@@ -491,6 +577,8 @@ export function applyDuet(prompt: string): string {
   );
   // 4) 单数手部句换成双人版（不管它来自模板还是 lockHands 注入；同一句可能出现两次）
   t = repAll(t, HANDS_LINE, DUET_HANDS_LINE);
+  // 4a) 乐器档的演奏手部句同样要换成双人版（两人各一把琴，不能共用手位）
+  t = repAll(t, INSTRUMENT_HANDS_LINE, INSTRUMENT_HANDS_LINE_DUET);
   // 4b) 模板里 {hands} 后面直接跟逗号（"{hands}, hair and hem lifting..."），替换后会出现「. ,」
   t = repAll(t, `${DUET_HANDS_LINE},`, DUET_HANDS_LINE);
 

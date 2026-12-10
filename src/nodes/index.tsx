@@ -47,7 +47,7 @@ import {
 } from '../voiceover';
 import {
   DEFAULT_STAGE_PROMPT, DEFAULT_STAGE_PROMPT_COMP, STAGE_PROPS, STAGE_ACTION_CAT, STAGE_CHAINS, stageChain, chainShort, stageShotSec, fmtSec,
-  STAGE_MICS, applyMic, type StageMic,
+  STAGE_MICS, applyMic, type StageMic, STAGE_INSTRUMENTS, applyInstrument, type StageInstrument,
   planStageActions, planStageBeats, rerollStageAction, stageBeatEn, emptyStageMotion,
   STAGE_DUET_SIZES, stageBeatEnDuet, applyDuet, sceneBeatDuet,
   stageBeatEnChorus, applyChorus, STAGE_PLAIN_SCENE, stageSceneTextOf,
@@ -2152,8 +2152,15 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const v = String(nodeData?.stageMic || '');
     return (['inherit', 'handheld', 'stand', 'lavalier', 'headset'] as string[]).includes(v) ? (v as StageMic) : 'inherit';
   });
+  /** 乐器档位：inherit＝不提乐器（素材自带吉他就保住）；guitar-stand＝原版 guitar and mic stand 自弹自唱；
+   *  选了乐器，麦克风形态句会整体让位（手在琴上，麦由支架句自带） */
+  const [stageInstrument, setStageInstrument] = useState<StageInstrument>(() => {
+    const v = String(nodeData?.stageInstrument || '');
+    return (['inherit', 'guitar-stand', 'guitar', 'eguitar-stand'] as string[]).includes(v)
+      ? (v as StageInstrument) : 'inherit';
+  });
   /** 非舞台画布不做麦克风档位（场景×动作画布沿用场景模板原样） */
-  const micArg: StageMic = stage ? stageMic : 'inherit';
+  const micArg: StageMic = stage ? (stageInstrument !== 'inherit' ? 'stand' : stageMic) : 'inherit';
   /** 表情控制：与「歌手身段」同时选中、同镜叠用（各自用时间种子随机，两个池互不重复）。默认开。 */
   const [stageFaces, setStageFaces] = useState(nodeData?.stageFaces !== false);
   /** 歌手机位池：切镜时在勾选的机位里逐镜随机（最近三镜不撞）。默认全选；旧节点没有这个字段时也按全选读。 */
@@ -2218,7 +2225,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const pickOpts = { sceneCat: sceneCat || undefined, actionCat: actionCat || undefined };
   /** 背景陈设收口：舞台画布按两个复选框摘掉乐队/大屏句（场景动作画布不做这件事）。
    *  必须排在双人改写之前——模板里的乐队句是单数原样，改写后措辞会变、摘不干净。 */
-  const stageSetOf = (p: string): string => (stage ? applyMic(applyStageSet(p, stageBand, stageScreen), stageMic) : p);
+  const stageSetOf = (p: string): string => (stage
+    ? applyInstrument(applyMic(applyStageSet(p, stageBand, stageScreen), stageMic), stageInstrument)
+    : p);
   /** 演唱形式收口：单人原样返回；对唱走 applyDuet；合唱先对唱再改成同向同步版。
    *  拆镜、重抽动作、逐镜重跑三处都用它，保证界面里看到的＝实际提交的那一段。 */
   const vocalize = (p: string): string => {
@@ -4551,6 +4560,22 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   }} />
                 🖥 背景大屏（LED 墙 / 屏幕）
               </label>
+              <div className="lib-head mt8">🎸 乐器（自弹自唱）</div>
+              <div className="lib-chips">
+                {STAGE_INSTRUMENTS.map((it) => (
+                  <button key={it.id} className={`bot-chip${stageInstrument === it.id ? ' on' : ''}`} disabled={busy}
+                    title={it.note}
+                    onClick={() => { setStageInstrument(it.id); persist({ stageInstrument: it.id }); }}>
+                    {it.label}
+                  </button>
+                ))}
+              </div>
+              <div className="muted tiny-text mt4">
+                默认「继承参考图」：素材抱着琴就保琴、空手就空手。勾上吉他档后，下面那排「麦克风形态」自动让位
+                ——手要按弦，麦克风只能是支架，由乐器句自带；手部句也会从「保持原手位」换成「双手在琴上」的演奏句
+                （不换会同时要求两件事，模型折中的结果就是多出一把琴）。
+                {stageInstrument !== 'inherit' ? ' 当前：双手在琴上，「举手举麦」这类动作已从身段池剔掉。' : ''}
+              </div>
               <div className="lib-head mt8">🎤 麦克风形态（默认继承参考图）</div>
               <div className="lib-chips">
                 {STAGE_MICS.map((m) => (
@@ -4568,6 +4593,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 {stageMic !== 'inherit' && stageMode === 'plate'
                   ? ' 现在走锁景：支架若被抠像剔掉，模型会按提示词自己补一根，位置和比例与素材不会完全一致。'
                   : ''}
+                {stageInstrument !== 'inherit' ? ' ⚠ 乐器档已生效，这里选什么都不写进提示词（双手在琴上，麦由乐器句的支架承担）。' : ''}
               </div>
               <div className="muted tiny-text mt4">
                 改这三项不重排分镜：已排镜直接点 ▶ 重跑就按新设置改写提示词；要整片统一就点「🎲 重排动作」或重新拆镜。
