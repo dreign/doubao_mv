@@ -2020,7 +2020,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   // 舞台画布：pi-H3 4 步链（4 步 DWD 适配器），故事概要不再是输入，每镜由「运镜 + 偶发舞蹈动作 + 偶发道具」拼成
   // 2026-12 复测：VRGDG 包（v10.0.12，含 MiniMaxH3AudioDrive）本机已装且已注册，
   // bot / FLF+Pika6 系列 34 节点全齐 —— 默认仍是全绿的两条，但带音频的镜会切到 bot+Pika6（AudioDrive 原生锁口型）
-  const DEFAULT_R2V = 'video_pika_h3_flex_ref2va';
+  // 无音频默认换成 fl2va+Pika6：同权重同 LoRA 只摘掉 AudioDrive，3 秒镜 99s（ref2va 要 168s，且会丢支架麦）
+  const DEFAULT_R2V = 'video_pika_h3_fl2va_pika6';
   const DEFAULT_FLF = 'minimax_img_flf_video';
   // 带音频入口、能拿原曲驱动口型的链（AudioDrive 已装，实测 184s / 736x1280 / 124 帧 / 音轨 44.1k 直通）
   const AUDIO_R2V = 'Minimax+H3+bot+Pika6';

@@ -8,7 +8,8 @@
 
 | 文件 | 画布里的选项 | 节点 | 槽位 | 真机实测（736×1280 / 124 帧） |
 | ---- | ---- | ---- | ---- | ---- |
-| `video_pika_h3_flex_ref2va.json` | 单图参考生视频（**无音频时的默认**） | 22 | 图 ×2（`#149` `#150`），无音频 | 285–333s |
+| `video_pika_h3_fl2va_pika6.json` | **无音频时的默认**（fl2va+Pika6 快链，摘掉 AudioDrive） | 29 | 图 ×1（`#137`），无音频 | **99s**（3 秒镜） |
+| `video_pika_h3_flex_ref2va.json` | 单图参考生视频（ref2va 权重，慢一档，画质对照） | 22 | 图 ×2（`#149` `#150`），无音频 | 168s（3 秒镜） |
 | `minimax_img_flf_video.json` | 首尾帧（故事画布「pika」分支烧图后走这条） | 32 | 图 ×2（`#22` 首帧 / `#25` 尾帧） | 480×864 约 99s |
 | `Minimax+H3+bot+Pika6.json` | **有音频时的默认**（原曲驱动口型） | 33 | 图 ×1（`#137`）+ 音频 ×1（`#171`） | **184s**，音轨 44.1kHz 直通 |
 | `Minimax+H3+bot+piH3-DWD2.json` | pi-H3 4 步链（故事画布「pi」分支） | 34 | 图 ×1 + 音频 ×1 | 4 步，比 6 步快 |
@@ -24,7 +25,8 @@
 
 ## 关键差别
 
-- `ref2va`：权重 `pika_h3_flex_ref2va_v1_bf16` + 6 步 lcm。链最短，但同样条件下比 fl2va 慢 1.8–1.9 倍（序列越长越吃显存），且**没有音频入口** —— 传 mp3 也不会驱动口型，音轨由模型自己生成（32kHz）。
+- `fl2va_pika6`：由 `Minimax+H3+bot+Pika6` 摘掉「音频驱动」四节点（`LoadAudio` / `VRGDG_AudioCrop` / `VRGDG_MiniMaxH3AudioDrive` / `SoundFlow_GetLength`）得到，`#136.LATENT` 直连 `SamplerCustomAdvanced`，其余（fl2va pruned 权重 + Pika LoRA + 6 步曲线）原样保留。3 秒镜 99s、5 秒镜 ~150s，比 ref2va 快约 40%。
+- `ref2va`：权重 `pika_h3_flex_ref2va_v1_bf16` + 6 步 lcm。同样条件下比 fl2va 慢 1.8–1.9 倍（序列越长越吃显存），且**没有音频入口** —— 传 mp3 也不会驱动口型，音轨由模型自己生成（32kHz）。
 - `flf`：`MiniMaxH3ImageToVideo` 的 `first_frame` / `last_frame` 两个 LoadImage，两帧必须同人同背景，中间插值。
 - `bot+Pika6`：`MiniMaxH3ReferenceToVideo`（fl2va 权重）→ `VRGDG_MiniMaxH3AudioDrive` 锁口型 → `VHS_VideoCombine.audio` 直接吃 `LoadAudio`，所以**成片音轨 = 原曲切片**（44.1kHz，包络 r=1.000）。
 - `bot+piH3-DWD2`：同一条 AudioDrive 结构，采样换成 pi-H3 4 步适配器。
