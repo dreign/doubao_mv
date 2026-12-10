@@ -2118,10 +2118,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   // 背景强绑定：图2 重复注入（免费）+ 参考图保真档（更慢），解决「背景图好像没用」
   const [stageBgBoost, setStageBgBoost] = useState(nodeData?.stageBgBoost !== false);
   const [stageRefMax, setStageRefMax] = useState(nodeData?.stageRefMax === true);
-  /** 出片后端：tela（本机 serve：Minimax H3 FL2VA + 4 步 turbo LoRA，画质实、参考图可用，但吃不了外部音频、口型不跟原曲）
-   *  ／ h3（ComfyUI 工作流：支持音频驱动口型与首尾帧，画质偏软）。默认 tela。 */
+  /** 出片后端：h3（ComfyUI 工作流：能音频驱动口型、能首尾帧，原生 AudioDrive 已打通）
+   *  ／ tela（本机 serve：Minimax H3 FL2VA + 4 步 turbo LoRA，画质实，但吃不了外部音频、口型不跟原曲）
+   *  默认 h3：所有画布都先走 ComfyUI，tela 只作画质对照的备选。 */
   const [videoBackend, setVideoBackend] = useState<'tela' | 'h3'>(
-    nodeData?.videoBackend === 'h3' ? 'h3' : 'tela',
+    nodeData?.videoBackend === 'tela' ? 'tela' : 'h3',
   );
   // 「背景合成」不再是独立开关：它就是「锁景」在「我的背景图」这条来源上的实现，
   // 由 stageMode 派生。旧节点里写回的 stageComposite 继续跟着同步，老逻辑照旧可读。
@@ -4429,21 +4430,21 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           )}
           <div className="lib-head mt8">🎞 出片引擎</div>
           <div className="lib-chips">
+            <button className={`bot-chip${videoBackend === 'h3' ? ' on' : ''}`} disabled={busy}
+              title="ComfyUI 里的 H3 工作流（默认）：能拿原曲锁口型（VRGDG AudioDrive）、能首尾帧；带音频的镜会自动切 bot+Pika6"
+              onClick={() => { setVideoBackend('h3'); persist({ videoBackend: 'h3' }); }}>
+              🎛 H3 工作流（默认 · 口型）
+            </button>
             <button className={`bot-chip${videoBackend === 'tela' ? ' on' : ''}`} disabled={busy}
               title="tela（本机 serve，Minimax H3 FL2VA + 4 步 turbo LoRA）：画质更实、皮肤布料细节清楚，参考图照抄；代价是不吃外部音频，口型不跟原曲，镜头时长按 17k+5 帧网格"
               onClick={() => { setVideoBackend('tela'); persist({ videoBackend: 'tela' }); }}>
-              ⚡ tela（画质实）
-            </button>
-            <button className={`bot-chip${videoBackend === 'h3' ? ' on' : ''}`} disabled={busy}
-              title="ComfyUI 里的 H3 工作流：能音频驱动口型、能首尾帧，画质偏软（出片虚多半就是这条链）"
-              onClick={() => { setVideoBackend('h3'); persist({ videoBackend: 'h3' }); }}>
-              🎛 H3 工作流（口型）
+              ⚡ tela（画质对照）
             </button>
           </div>
           <div className="muted tiny-text mt4">
             {videoBackend === 'tela'
-              ? <>当前＝tela：参考图内联提交，每镜按秒数换算帧数（8 秒＝192 帧，正好在网格上）；720P 5 秒实测约 4 分钟、8 秒约 6~7 分钟。<b>口型走原曲</b>：每镜自动切出对应那段歌当音频参考（forced），输出音轨就是原曲逐字复制。tela 与 ComfyUI 抢显存，开跑前会先让 ComfyUI 卸模型。tela 没有首尾帧端口，故事画布的两帧会退化成两张参考图。</>
-              : <>当前＝H3 工作流：走 ComfyUI，支持音频驱动口型与首尾帧，画质偏软。</>}
+              ? <>当前＝tela：参考图内联提交，每镜按秒数换算帧数（8 秒＝192 帧，正好在网格上）；720P 5 秒实测约 4 分钟、8 秒约 6~7 分钟。tela 与 ComfyUI 抢显存，开跑前会先让 ComfyUI 卸模型。tela 没有首尾帧端口与音频入口，手型/口型都不跟原曲。</>
+              : <>当前＝H3 工作流（ComfyUI，默认）：支持原曲驱动口型与首尾帧。带音频的镜自动切 bot+Pika6（AudioDrive 锁口型、音轨直通），没音频的镜走 ref2va 或首尾帧链。</>}
           </div>
 
           <div className="bot-stat" style={{ marginTop: 8 }}>
