@@ -4,7 +4,7 @@ import { Handle, Position, useNodeId, useReactFlow } from '@xyflow/react';
 import { api, pollJob } from '../api';
 import { useCanvas, missingAssets, songTitleFromAsset, type WfNodeConfig } from '../store';
 import type { Shot, WorkflowNodeInfo, WorkflowParam, WorkflowRun } from '../types';
-import { SCENE_PRESETS, matchScenePreset, pickRandomScene } from '../scenes';
+import { SCENE_PRESETS, matchScenePreset, pickRandomScene, scenePromptText } from '../scenes';
 import {
   buildMotions, fillTemplate, DEFAULT_BOT_PROMPT, upgradeSingClause,
   MOTION_STYLES, MOTION_ENERGY, MOTION_COMBOS, STYLE_SIZES,
@@ -54,6 +54,7 @@ import {
   DEFAULT_STAGE_PROMPT_SCENE, DEFAULT_SCENEACT_PROMPT_COMP, applyStageSet,
   planStageFaces, rerollStageFace, FACE_ACTION_CAT,
   lockFace, lockHands, type StageProp,
+  applyPikaLocks, POSE_LOCK_LINE, BG_LOCK_LINE,
 } from '../stagecanvas';
 
 /** 关掉背景大屏时，「LED 大屏」这件现场道具会把屏幕又塞回画面：
@@ -2054,6 +2055,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
    *  故事画布例外——场景本来就写在故事概要里，不能再抽独立场景（否则会混入「地铁站」等无关场景文本）。
    *  场景×动作画布也例外——场景由模板库逐镜配对，不受这里的单选场景控制。 */
   const [scene, setScene] = useState(String(storyLike ? '' : (nodeData?.scene ?? '')));
+  /** Pika 导演台 · 人物姿态锁定：不重摆身体，坐姿/盘腿照参考图，手上已有的麦克风、吉他也不动 */
+  const [poseLock, setPoseLock] = useState(!!nodeData?.poseLock);
+  /** Pika 导演台 · 背景锁定：只用连进来的背景图当唯一场地，和「场景预设」互斥（开了就不注入场景句） */
+  const [bgLock, setBgLock] = useState(!!nodeData?.bgLock);
+  /** 场景预设 → 真正写进提示词的场景句：命中预设用细化英文句（空间/占比/材质/天气/光影/色调/镜头/机位/光圈/景深）；
+   *  Pika 锁背景时整句不注入，场地由背景图决定。 */
+  const sceneForPrompt = (pika && bgLock) ? '' : scenePromptText(scene);
   /** 故事概要：用户写一小段故事，拆镜时由 story.ts 润色扩写到足够每镜长度 */
   const [synopsis, setSynopsis] = useState(String(nodeData?.synopsis ?? ''));
   /** 故事画布 · 首尾帧模式：拆镜时按线索写出一条完整故事，每镜出首帧+尾帧两张图再走 FL2VA */
@@ -2272,8 +2280,8 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const ref1Name = (duo || pika || storyLike) ? String(orderedRefs[0]?.data?.imageName || nodeData?.refImage1Name || '') : '';
   const ref2 = duo ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
   const ref2Name = duo ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
-  /** 舞台画布：第二张连进来的图是「🎨 背景参考图」（舞台），作为 image2 传给工作流 */
-  const bgRef = stage ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
+  /** 舞台画布 / Pika 导演台：第二张连进来的图是「背景参考图」 */
+  const bgRef = (stage || pika) ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
   /** 右侧任务面板里的节点简称，拼成「镜3 · 舞台」 */
   const nodeLabelShort = voice ? '口播' : stage ? '舞台' : sceneAct ? '场景×动作'
     : storyChain === 'pika' ? '故事Pika' : story ? '故事' : duo ? '双人' : pika ? 'Pika6' : '导演台';
@@ -2302,7 +2310,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     }
     return '按模板现拼场景句 → Qwen 出一张 1080P 空景（约 30~90 秒/新场景，同句有缓存）→ 抠像合成 → 只提交合成图';
   })();
-  const bgRefName = stage ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
+  const bgRefName = (stage || pika) ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
   /** 口播画布：第二张连进来的图是「📦 产品参考图」，只喂产品特写镜 */
   const prodRef = voice ? String(orderedRefs[1]?.data?.image || nodeData?.refImage2 || '') : '';
   const prodRefName = voice ? String(orderedRefs[1]?.data?.imageName || nodeData?.refImage2Name || '') : '';
@@ -2316,6 +2324,10 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const persist = (patch: Record<string, unknown>) => {
     if (nodeId) useCanvas.getState().setNodeData(nodeId, patch);
   };
+
+  /** Pika 导演台的两个锁定：接到提示词末尾，幂等（换开关先摘旧句）；别的画布原样返回。
+   *  背景锁定只有真的连了背景图才注入（否则这句话会让模型去找一张不存在的参考图）。 */
+  const pikaLock = (p: string) => (pika ? applyPikaLocks(p, poseLock, bgLock && !!bgRef) : p);
 
   /** 刷新页面后，上次停在 running 的镜头已经没有轮询在跑了。
    *  改成 paused：不会显示假进度，也会被「继续生成」接手（有 runId 时先接回服务端原任务）。 */
@@ -2667,11 +2679,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       // 首尾帧模式用全英文模板：故事/动线/运镜都是英文句，混进旧的中文模板会把整段读成台词
       const tplSb = (story && (flf || table) && tpl === DEFAULT_STORY_PROMPT) ? DEFAULT_STORYBOARD_PROMPT : tpl;
       const rawPrompt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, beatText)
-        : story ? (sbShot ? fillStoryboardPrompt(tplSb, mUsed, sbShot) : fillStoryTemplate(tpl, mUsed, beatText, scene)) : fillTemplate(tpl, m, scene);
+        : story ? (sbShot ? fillStoryboardPrompt(tplSb, mUsed, sbShot) : fillStoryTemplate(tpl, mUsed, beatText, sceneForPrompt)) : fillTemplate(tpl, m, sceneForPrompt);
       const st = styles[i];
       // 双人：拆镜这一刻就把提示词转成双人版，界面里看到的＝实际提交给模型的那一段
       const styled = st ? applyStyle(rawPrompt, st.id) : rawPrompt;
-      const promptFinal = vocalWrap(stageSetOf(styled));
+      // Pika 导演台：姿态锁定 / 背景锁定的句子接在这里（幂等），其它画布原样返回
+      const promptFinal = vocalWrap(stageSetOf(pikaLock(styled)));
       // 记下「模板 + 自动装配结果」：重排只重建槽位，手改过的提示词才退回字符串替换
       const promptTpl = (sceneAct || stage || voice) ? tplUse : undefined;
       list.push({
@@ -2765,7 +2778,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   const applyMotion = (shot: BotShot, m: Motion): Partial<BotShot> => {
     const tplUse = voice && shot.voKind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT : tpl;
     const rebuilt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, shot.story || '')
-      : story ? fillStoryTemplate(tpl, m, shot.story || '', scene) : fillTemplate(tpl, m, scene);
+      : story ? fillStoryTemplate(tpl, m, shot.story || '', sceneForPrompt) : fillTemplate(tpl, m, sceneForPrompt);
     // 跳切/荷兰倾斜会改写模板里「单镜不切」「不要倾斜」那几句；
     // 换运镜时如果这个要求变了，原地替换会把旧的那套约束留在提示词里，只能按模板重拼
     const cutOf = (txt: string) => /跳切|jump cut/i.test(txt);
@@ -2775,12 +2788,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const duetFix = (p: string) => vocalize(stageSetOf(p));
     // 重排运镜只换机位/景别，风格句要跟着这一镜走（先剥再拼，避免叠成两条）
     // 有模板且未手改：直接按槽位重建（比 replace 旧运镜句更稳，运镜句里常带括号与逗号）
-    const pAuto = duetFix(
+    const pAuto = pikaLock(duetFix(
       (!swapped && shot.promptTpl && shot.prompt === shot.promptAuto)
         ? applyStyle(fillSceneActPrompt(shot.promptTpl, m, shot.story || ''), shot.videoStyleId || '')
         : (!swapped && shot.motion && shot.prompt.includes(shot.motion))
           ? applyStyle(shot.prompt.replace(shot.motion, () => m.text), shot.videoStyleId || '')
-          : applyStyle(rebuilt, shot.videoStyleId || ''));
+          : applyStyle(rebuilt, shot.videoStyleId || '')));
     return {
       label: voice ? `镜${shot.n} · ${VO_KIND_CN[shot.voKind || 'half']}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`
         : `镜${shot.n} · ${m.label}${shot.videoStyleName ? ` · ${shot.videoStyleName}` : ''}`,
@@ -3476,6 +3489,38 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         }
       }
 
+      // Pika 导演台「背景锁定」：抠人物 → 贴进连进来的背景图 → 合成图当唯一参考图。
+      // 只传两张图时 H3 只把图2 当「参考对象」，没有场景权重，会自己另搭一个舞台（实测），
+      // 所以背景锁定必须走像素合成，而不是加一句「背景照图2」。
+      if (pika && bgLock && bgRef) {
+        const pKey = `${mainImage}|${bgRef}|${params.width}x${params.height}|kp1|pl${poseLock ? 1 : 0}`;
+        let pBase = shot.stageBase && shot.stageBaseSrc === pKey ? shot.stageBase : '';
+        if (!pBase) {
+          try {
+            const c = await api.stageComposite({
+              person: mainImage, bg: bgRef, width: params.width, height: params.height,
+              keepProps: true, // 麦克风 / 支架 / 吉他留在人物身上
+            });
+            pBase = c.path;
+          } catch (e: any) {
+            pBase = '';
+            setNotice(`镜${shot.n} 背景锁定合成没成功（${e?.message || '未知原因'}），这一镜退回「背景图当参考对象 + 文字场景」`);
+            list = list.map((s, i) => (i === idx ? { ...s, degraded: 'bg-fail' as const } : s));
+            setShots(list);
+            persist({ shots: list });
+          }
+          if (pBase) {
+            list = list.map((s, i) => (i === idx ? { ...s, stageBase: pBase, stageBaseSrc: pKey, degraded: undefined } : s));
+            setShots(list);
+            persist({ shots: list });
+          }
+        }
+        if (pBase) {
+          submitImage = pBase;
+          submitImage2 = null; // 合成图里已经有场地，再塞图2 会让模型重画舞台
+        }
+      }
+
       // 产品入画兜底：老画布（拆镜早于这个开关）或重抽后 story 里没带产品句时，这里补一句。
       // 插在 "One continuous take" 前面而不是结尾，免得「单镜不切」的约束被产品描述冲散。
       if (voice && voProdIn && shot.voKind !== 'product' && submitImage2 && !/Product placement:/i.test(submitPrompt)) {
@@ -4060,12 +4105,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           : '单帧：按故事句出 1 张人物图当参考，不做合成')
         : sceneAct
           ? (sceneMode === 'plate' ? '锁景：场景空景 + 人物抠像合成 → 1 张合成图' : '造景：只交人物图，场景写进提示词')
-          : '参考图直传（图1 人物 / 双人合影），不做合成';
+          : pika
+            ? (bgLock && bgRef
+              ? '背景锁定：人物抠像合进连进来的背景图 → 只交 1 张合成图（姿态锁定另压一条坐姿 / 道具约束）'
+              : (bgRef ? '背景图只作参考对象：勾「🖼 背景锁定」才会抠像合成、真上镜' : '参考图直传（图1 人物），不做合成'))
+            : '参考图直传（图1 人物 / 双人合影），不做合成';
   const pathPrompt = voice
     ? '口播句（人物锁脸 + 口播画面 + 产品入画 + 景别机位），全英文'
     : story
       ? '故事句（本镜 画面描述 + 动作描述）+ 运镜 + 单镜内不切镜，全英文'
-      : '人物锁脸句 + 场地句（造景才写）+ 本镜 动作 / 表情 / 道具 + 运镜，全英文';
+      : (pika && bgLock && bgRef)
+        ? '锁脸句 + 本镜动作 / 机位（场景句不注入，场地由背景图决定）'
+        : '人物锁脸句 + 场景句（命中预设＝细化英文场景，含空间 / 占比 / 材质 / 天气 / 光影 / 色调 / 镜头 / 机位 / 光圈 / 景深）+ 本镜 动作 / 表情 / 道具 + 运镜，全英文';
   const pathEngine = videoBackend === 'tela'
     ? 'tela 本机 serve（档位 pika6 ＝ fl2va + Pika LoRA）：不锁口型、不吃首尾帧，画质用来对照'
     : `ComfyUI 工作流 ${workflowId}（${chainShort(workflowId)}，${steps} 步）`;
@@ -4297,7 +4348,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 </div>
               </div>
             )}
-            {stage && (
+            {(stage || pika) && (
               <div className="duo-ref" style={{ maxWidth: 160 }}>
                 <div className="duo-ref-pic">
                   <HoverZoom src={bgRef ? mediaUrl(bgRef) : undefined} alt="背景参考图" caption={bgRefName}>
@@ -4307,14 +4358,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                   </HoverZoom>
                 </div>
                 <div className="duo-ref-cap">
-                  <b>舞台（图2）</b>
-                  <span title={bgRefName}>{bgRef ? bgRefName.slice(-14) : '可选'}</span>
+                  <b>{stage ? '舞台（图2）' : '背景（图2）'}</b>
+                  <span title={bgRefName}>{bgRef ? bgRefName.slice(-14) : (pika ? '可选 · 锁背景用' : '可选')}</span>
                 </div>
               </div>
             )}
           </div>
           <div className="muted tiny-text mt4">
             {ref1 ? '人物参考图就绪' : `把「👤 人物参考图」节点连到本节点（已连 ${refLinked} 个）`}
+            {pika && (bgRef
+              ? ' · 背景图就绪（勾「🖼 背景锁定」或「人物姿态锁定」时按下面的规则生效）'
+              : ' · 想让背景照图走：把「🎨 背景参考图」节点连进来，再勾「🖼 背景锁定」')}
             {voice && (prodRef
               ? (voProdIn ? ' · 产品参考图就绪（产品特写镜＋产品入画镜）' : ' · 产品参考图就绪（只喂产品特写镜）')
               : ' · 产品特写镜没有产品图可用 → 会降级成半身/全身，想拍产品就把「📦 产品参考图」节点接进来')}
@@ -4331,6 +4385,47 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
               ? ' · 随机换背景已开启（人物已抠像，原图背景不进画面）'
               : ' · 随机换背景已开启：第一次生成会先抠像')}
           </div>
+          {pika && (
+            <>
+              <div className="lib-head mt8">🔒 锁定（Pika 导演台）</div>
+              <div className="lib-chips">
+                <button className={`bot-chip${poseLock ? ' on' : ''}`} disabled={busy}
+                  title="不重摆身体：坐姿、盘腿、站姿都照参考图；手上本来就拿着的麦克风 / 支架麦克风 / 吉他也不动，不新加道具"
+                  onClick={() => {
+                    const v = !poseLock;
+                    setPoseLock(v);
+                    persist({ poseLock: v });
+                    setNotice(v
+                      ? '人物姿态已锁定：坐姿 / 盘腿与手上道具都照人物参考图；已排的镜要重拆或重排才会把这条写进提示词'
+                      : '人物姿态锁定已关：身体按提示词自己动');
+                  }}>
+                  🧍 人物姿态锁定
+                </button>
+                <button className={`bot-chip${bgLock ? ' on' : ''}`} disabled={busy}
+                  title={bgRef
+                    ? '用连进来的背景图当唯一场地：人物抠像合进这张图，场景预设改选不生效（两者互斥）'
+                    : '还没连「🎨 背景参考图」：勾了也不会合成，先把背景图节点连进来'}
+                  onClick={() => {
+                    const v = !bgLock;
+                    setBgLock(v);
+                    persist({ bgLock: v });
+                    setNotice(v
+                      ? '背景已锁定：只用连进来的背景图当场地，场景预设停用；已排的镜要重拆或重排才生效'
+                      : '背景锁定已关：场景预设重新生效');
+                  }}>
+                  🖼 背景锁定
+                </button>
+              </div>
+              <div className="muted tiny-text mt4">
+                <b>姿态</b>{poseLock ? '锁住：坐姿 / 盘腿 + 自带麦克风、吉他照参考图' : '不锁：身体按提示词自己动'}
+                {' · '}
+                <b>背景</b>{bgLock
+                  ? (bgRef ? '锁住：逐镜抠像合进你的背景图（场景预设已停用）' : '已勾但没连背景图 → 这一镜仍按文字场景')
+                  : '不锁：按场景预设 / 文字造景'}
+                {bgLock && bgRef ? ' · 合成用 pose 版同一张人物图，同素材有缓存，第二镜起不再合成' : ''}
+              </div>
+            </>
+          )}
         </>
       ) : duo ? (
         /* 双人版：人物图来自上游「👤 人物参考图」节点，按连线顺序 = 图1 / 图2 */
@@ -5010,12 +5105,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         </>
       )}
 
-      {!storyLike && <div className="scene-presets mt8">
-        <span className="muted tiny-text">场景预设</span>
-        <button className="bot-chip" title="每次随机抽一个场景" onClick={() => { const v = pickRandomScene(); setScene(v); persist({ scene: v }); }}>🎲 随机</button>
+      {!storyLike && <div className="scene-presets mt8" style={pika && bgLock ? { opacity: 0.45 } : undefined}>
+        <span className="muted tiny-text">
+          场景预设{pika && bgLock ? '（背景已锁定，这里不生效）' : ''}
+        </span>
+        <button className="bot-chip" title="每次随机抽一个场景" disabled={pika && bgLock}
+          onClick={() => { const v = pickRandomScene(); setScene(v); persist({ scene: v }); }}>🎲 随机</button>
         {SCENE_PRESETS.map((p) => (
           <button key={p.id} className={`bot-chip${matchScenePreset(scene)?.id === p.id ? ' on' : ''}`}
-            title={p.desc} onClick={() => { setScene(p.desc); persist({ scene: p.desc }); }}>{p.name}</button>
+            disabled={pika && bgLock}
+            title={p.en ? `${p.desc}\n\n${p.en}` : p.desc}
+            onClick={() => { setScene(p.desc); persist({ scene: p.desc }); }}>{p.name}</button>
         ))}
       </div>}
       <label className="bot-line" title={stage

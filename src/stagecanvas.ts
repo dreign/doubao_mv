@@ -788,3 +788,35 @@ export function applyStageSet(prompt: string, band: boolean, screen: boolean): s
   }
   return t.replace(/\s{2,}/g, ' ').trim();
 }
+
+/* ───────────────────── Pika 导演台 · 人物姿态锁定 / 背景锁定 ───────────────────── */
+
+/** 人物姿态锁定：不重摆身体，也不动参考图里已经拿在手上的东西（手持麦 / 支架 / 吉他）。
+ *  只锁姿态与道具，脸和衣服本来就有锁脸句负责，这里不重复。 */
+export const POSE_LOCK_LINE =
+  'Hold the exact body pose, posture and stance shown in Reference image 1 unchanged, '
+  + 'including a seated position or folded legs, '
+  + 'keep the torso, hips, shoulders, arms and hands exactly where they are, '
+  + 'and keep every prop already present in the reference — handheld microphone, microphone stand, guitar — '
+  + 'in the same hand and at the same angle, the pose stays the same for the whole shot';
+
+/** 背景锁定：只用连进来的背景图当唯一场地，不按文字重建舞台。
+ *  和「场景预设」互斥 —— 命中这条时场景句不再注入。 */
+export const BG_LOCK_LINE =
+  'The background is exactly the reference background image: the same room or set, '
+  + 'the same walls, floor and surface materials, the same furniture and props in the same positions, '
+  + 'the same light direction and colour temperature, '
+  + 'the camera stays inside that space and the set is never rebuilt or restyled';
+
+/** 两个锁定的注入器：幂等（先摘掉旧句再按开关重加），两条都关时原样返回。 */
+export function applyPikaLocks(prompt: string, pose: boolean, bg: boolean): string {
+  let t = (prompt || '').split(POSE_LOCK_LINE).join('').split(BG_LOCK_LINE).join('');
+  // 摘句会在连接处留下连续逗号（"原文，，"），压成一个再去尾，第二遍才能得到同一结果
+  t = t.replace(/[，,]\s*[，,]/g, '，').replace(/\s{2,}/g, ' ').trim();
+  const add: string[] = [];
+  if (pose) add.push(POSE_LOCK_LINE);
+  if (bg) add.push(BG_LOCK_LINE);
+  if (!add.length) return t;
+  const head = t.replace(/[，,]\s*$/, '');
+  return `${head}，${add.join('，')}`.replace(/\s{2,}/g, ' ').trim();
+}
