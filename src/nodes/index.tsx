@@ -4046,6 +4046,33 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     ? `${(totalSec / 3600).toFixed(1)} 小时`
     : `${Math.max(1, Math.round(totalSec / 60))} 分钟`;
 
+  // 🧭 视频生成路径：把「图从哪来 → 提示词写什么 → 提交哪条链 → 没音频落哪」逐节点写在界面上
+  const canvasLabel = voice ? '口播画布' : stage ? '舞台画布' : story ? '故事画布' : sceneAct ? '场景×动作画布' : duo ? '双人画布' : pika ? 'Pika 参考画布' : '画布';
+  const pathImage = voice
+    ? '人物抠像贴背景（纯灰底，或按「随机换背景」每镜换一个场景）；产品镜多带一张图2 产品'
+    : stage
+      ? (stageMode === 'plate'
+        ? '锁景：场地先落成一张 1080P 图（我的背景图直接用；望月 / 巨物 / 融合现生成），人物抠像后合成进去 → 只交 1 张合成图'
+        : '造景：不出空景、不做合成 → 只交图1 人物，场地全靠提示词（连了背景图会再注入一次当参考对象）')
+      : story
+        ? (flf
+          ? '首尾帧：每镜先出一张 1080P 空背景（同场景句有缓存，第二镜起不再生成），同一个人按首帧 / 尾帧站位合成两次 → 交 2 张图'
+          : '单帧：按故事句出 1 张人物图当参考，不做合成')
+        : sceneAct
+          ? (sceneMode === 'plate' ? '锁景：场景空景 + 人物抠像合成 → 1 张合成图' : '造景：只交人物图，场景写进提示词')
+          : '参考图直传（图1 人物 / 双人合影），不做合成';
+  const pathPrompt = voice
+    ? '口播句（人物锁脸 + 口播画面 + 产品入画 + 景别机位），全英文'
+    : story
+      ? '故事句（本镜 画面描述 + 动作描述）+ 运镜 + 单镜内不切镜，全英文'
+      : '人物锁脸句 + 场地句（造景才写）+ 本镜 动作 / 表情 / 道具 + 运镜，全英文';
+  const pathEngine = videoBackend === 'tela'
+    ? 'tela 本机 serve（档位 pika6 ＝ fl2va + Pika LoRA）：不锁口型、不吃首尾帧，画质用来对照'
+    : `ComfyUI 工作流 ${workflowId}（${chainShort(workflowId)}，${steps} 步）`;
+  const pathFallback = videoBackend === 'tela'
+    ? 'tela 与 ComfyUI 抢显存：开跑前先让 ComfyUI 卸模型；之后回 ComfyUI 出片，首镜要重新加载权重（慢一次）'
+    : '判断顺序（先命中先算）：① 本镜没有音频、链还是默认 bot+Pika6 → 自动落 fl2va+Pika6（同权重，3 秒约 99 秒）；② 本镜有原曲音频、当前链又不能吃音频 → 换成 bot+Pika6（AudioDrive 锁口型、音轨 44.1kHz 直通）；③ 故事画布已烧好首尾两帧（且这一镜没音频）→ minimax_img_flf_video；④ 其余按所选链走；舞台选了 pi 4步 / pi 2步 / Singularity 就按那条';
+
   return (
     <NodeShell
       label={String(nodeData?.label || (voice ? '🎙 口播镜头'
@@ -4348,6 +4375,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
             onChange={(e) => { pickRef2(e.target.files?.[0]); e.currentTarget.value = ''; }} />
         </div>
       )}
+
+      <div className="lib-head mt8">🧭 视频生成路径（{canvasLabel}）</div>
+      <div className="muted tiny-text" style={{ lineHeight: 1.8 }}>
+        <div><b>① 出图</b>　{pathImage}</div>
+        <div><b>② 提示词</b>　{pathPrompt}</div>
+        <div><b>③ 提交</b>　{pathEngine}</div>
+        <div><b>④ 兜底</b>　{pathFallback}</div>
+        <div style={{ marginTop: 4, opacity: 0.85 }}>
+          其余画布同一套顺序：场景×动作＝锁景 / 造景 + bot+Pika6 · 故事＝首尾帧 FLF 或单帧 ref2v · 口播＝抠像 + bot+Pika6 · Pika / 双人＝参考图直传。
+        </div>
+      </div>
 
       <label className="bot-line">画面比例
         <select value={aspect} onChange={(e) => setAspect(e.target.value)}>
