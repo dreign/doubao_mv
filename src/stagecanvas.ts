@@ -792,31 +792,74 @@ export function applyStageSet(prompt: string, band: boolean, screen: boolean): s
 /* ───────────────────── Pika 导演台 · 人物姿态锁定 / 背景锁定 ───────────────────── */
 
 /** 人物姿态锁定：不重摆身体，也不动参考图里已经拿在手上的东西（手持麦 / 支架 / 吉他）。
- *  只锁姿态与道具，脸和衣服本来就有锁脸句负责，这里不重复。 */
+ *  只锁姿态与道具，脸和衣服本来就有锁脸句负责，这里不重复。全中文：Pika 导演台默认模板是中文，
+ *  中英混排会让模型把英文那半句当成另一段描述。 */
 export const POSE_LOCK_LINE =
-  'Hold the exact body pose, posture and stance shown in Reference image 1 unchanged, '
-  + 'including a seated position or folded legs, '
-  + 'keep the torso, hips, shoulders, arms and hands exactly where they are, '
-  + 'and keep every prop already present in the reference — handheld microphone, microphone stand, guitar — '
-  + 'in the same hand and at the same angle, the pose stays the same for the whole shot';
+  '严格保持参考图1里的身体姿态、姿势与站姿不变，包括坐下的姿势或盘腿，'
+  + '腰、胯、肩、手臂与双手都停在原位，'
+  + '参考图里已经在手上的东西——手持麦克风、麦克风支架、吉他——留在同一只手、同一个角度，'
+  + '整镜姿态不变';
 
-/** 背景锁定：只用连进来的背景图当唯一场地，不按文字重建舞台。
- *  和「场景预设」互斥 —— 命中这条时场景句不再注入。 */
+/** 背景锁定（兜底句）：模板被手改过、用不上锁景模板时，用这句把场地钉在参考图里的那张背景上。
+ *  命中这条时场景句不再注入。 */
 export const BG_LOCK_LINE =
-  'The background is exactly the reference background image: the same room or set, '
-  + 'the same walls, floor and surface materials, the same furniture and props in the same positions, '
-  + 'the same light direction and colour temperature, '
-  + 'the camera stays inside that space and the set is never rebuilt or restyled';
+  '背景严格照参考图里的那张背景：同一个房间或同一个场地，墙面、地面与台面的材质不变，'
+  + '家具与陈设停在原位，光的方向与色温不变，机位不越出这个空间，场地不重建、不改风格';
 
-/** 两个锁定的注入器：幂等（先摘掉旧句再按开关重加），两条都关时原样返回。 */
+/** 两个锁定的注入器：幂等（先摘掉旧句再按开关重加），两条都关时原样返回。
+ *  原文以句号收尾时用空格连接，否则用逗号——不然会出现「…实拍光照。，严格保持…」这种断裂。 */
 export function applyPikaLocks(prompt: string, pose: boolean, bg: boolean): string {
   let t = (prompt || '').split(POSE_LOCK_LINE).join('').split(BG_LOCK_LINE).join('');
   // 摘句会在连接处留下连续逗号（"原文，，"），压成一个再去尾，第二遍才能得到同一结果
   t = t.replace(/[，,]\s*[，,]/g, '，').replace(/\s{2,}/g, ' ').trim();
+  t = t.replace(/[，,]\s*$/, '').trim();
   const add: string[] = [];
   if (pose) add.push(POSE_LOCK_LINE);
   if (bg) add.push(BG_LOCK_LINE);
   if (!add.length) return t;
-  const head = t.replace(/[，,]\s*$/, '');
-  return `${head}，${add.join('，')}`.replace(/\s{2,}/g, ' ').trim();
+  const sep = /[。.!！?？]$/.test(t) ? ' ' : '，';
+  return `${t}${sep}${add.join(sep)}`.replace(/\s{2,}/g, ' ').trim();
+}
+
+/* ───────────── Pika 导演台 · 背景锁定（像素锁景模板） ───────────── */
+
+/**
+ * 背景锁定专用模板：连进来的背景图和人物已经合成成一张图，那张就是图1，
+ * 所以场地只认这一张，不给模型任何「按文字重建舞台」的入口。
+ *
+ * 为什么不再靠追加一句「背景照参考图」：H3 的 ref2va 只把图当参考对象、没有场景权重，
+ * 一句背景约束接在景别与动作的长句后面会被稀释——实测每镜搭出来的舞台材质、空间比例全不一样。
+ * 换成模板级锁景（把「场地＝图1」写进开头）之后，背景才稳得住。
+ */
+export const PIKA_BG_COMP_TEMPLATE =
+  '图1中的人物（严格保持参考图的脸型、眉形、眼睛、鼻梁与唇形不变），正在张嘴唱歌，嘴巴随歌词明显开合，'
+  + '这一镜的现场就是整张图1：地面、墙体、身后的陈设与它们的材质、空间纵深，全部按图1原样保留，'
+  + '光的方向、色温与调色也照图1，不换场地，不把现场改成影棚背景。'
+  + '画面里只出现图1已有的东西，不新增家具、道具与人物；手和手里已有的麦克风、支架、吉他保持原样，握持方式与角度不变。'
+  + '图1画框边缘之外的空间可以用同样的材质自然延续，除此之外一切照旧。'
+  + '{motion}，'
+  + '机位始终停在这个空间里，不后拉超出图1的构图范围。'
+  + '镜内一个连续长镜头不切换，画面纯净无多余元素，电影级质感，实拍光照。';
+
+/** 锁景时只保留「取景范围」：景别句里那些「身后是完整的街道与建筑」「背景只剩柔和的光斑」
+ *  会和背景图打架，模型只能二选一，最后把背景整块重画一遍。全景/大全景一律压到中全景。 */
+const SIZE_FRAME: Record<string, string> = {
+  大特写: '大特写，额头到下巴占满画面',
+  面部特写: '面部特写，脸部占满画面大部分',
+  近景: '近景，取景从头顶到锁骨',
+  半身中景: '半身中景，取景到胸口以上',
+  中景: '中景，取景到腰线以上',
+  中全景: '中全景，取景到膝盖以上',
+  全景: '中全景，取景到膝盖以上',
+  大全景: '中全景，取景到膝盖以上',
+};
+
+/** 锁景时的景别池：不放全景/大全景——人物只占画面一小截时，模型必须自己扩背景，锁不住。 */
+export const PIKA_BG_LOCK_SIZES = ['近景', '近景', '半身中景', '半身中景', '中景', '半身中景', '面部特写', '中景'];
+
+/** 把一条运镜压成「纯构图 + 机位 + 运动」：环境、材质、光线的描述整段丢掉，场地交给背景图。 */
+export function bgLockMotion(m: Motion): Motion {
+  const frame = SIZE_FRAME[m.size] || SIZE_FRAME['中景'];
+  const rest = [m.angle, m.move].filter(Boolean).join('，');
+  return { ...m, text: rest ? `${frame}，${rest}` : frame };
 }

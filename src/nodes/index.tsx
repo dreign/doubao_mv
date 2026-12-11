@@ -55,6 +55,7 @@ import {
   planStageFaces, rerollStageFace, FACE_ACTION_CAT,
   lockFace, lockHands, type StageProp,
   applyPikaLocks, POSE_LOCK_LINE, BG_LOCK_LINE,
+  PIKA_BG_COMP_TEMPLATE, PIKA_BG_LOCK_SIZES, bgLockMotion,
 } from '../stagecanvas';
 
 /** 关掉背景大屏时，「LED 大屏」这件现场道具会把屏幕又塞回画面：
@@ -2325,9 +2326,17 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     if (nodeId) useCanvas.getState().setNodeData(nodeId, patch);
   };
 
+  /** 背景锁定是否生效：Pika 导演台 + 勾了锁定 + 真的连了背景图。
+   *  生效时场地只认背景图，不再注入场景句。 */
+  const bgLockOn = !!(pika && bgLock && bgRef);
+  /** 背景锁定走「模板级锁景」：默认模板没被手改过时整段换成 PIKA_BG_COMP_TEMPLATE。
+   *  手改过的模板不动（用户的写法优先），只退回「追加一句背景锁」的老路子。 */
+  const bgCompTpl = bgLockOn && tpl === DEFAULT_BOT_PROMPT;
+
   /** Pika 导演台的两个锁定：接到提示词末尾，幂等（换开关先摘旧句）；别的画布原样返回。
-   *  背景锁定只有真的连了背景图才注入（否则这句话会让模型去找一张不存在的参考图）。 */
-  const pikaLock = (p: string) => (pika ? applyPikaLocks(p, poseLock, bgLock && !!bgRef) : p);
+   *  背景锁定只有真的连了背景图才注入（否则这句话会让模型去找一张不存在的参考图）；
+   *  已经用上锁景模板时这句不再追加，模板里写的比这句更硬。 */
+  const pikaLock = (p: string) => (pika ? applyPikaLocks(p, poseLock, bgLockOn && !bgCompTpl) : p);
 
   /** 刷新页面后，上次停在 running 的镜头已经没有轮询在跑了。
    *  改成 paused：不会显示假进度，也会被「继续生成」接手（有 runId 时先接回服务端原任务）。 */
@@ -2587,7 +2596,13 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     const chorusOn = (stage && stageChorus) || (sceneAct && sceneChorus);
     const vocalWrap = (p: string) => (!duetOn ? p : chorusOn ? applyChorus(p) : applyDuet(p));
     const duetSizes = duetOn ? STAGE_DUET_SIZES : undefined;
-    const motions = buildMotions(n, { style: motionStyle, energy: motionEnergy, seed: planSeed, sizes: duetSizes, angles: stage ? stageCamSel : undefined });
+    // 背景锁定：景别只放近景~中景（全景要模型自己扩背景，锁不住），运镜也只留构图/机位/运动
+    const motionsRaw = buildMotions(n, {
+      style: motionStyle, energy: motionEnergy, seed: planSeed,
+      sizes: duetSizes || (bgLockOn ? PIKA_BG_LOCK_SIZES : undefined),
+      angles: stage ? stageCamSel : undefined,
+    });
+    const motions = bgLockOn ? motionsRaw.map(bgLockMotion) : motionsRaw;
     // 「🏛 舞台」运镜风格下不再让场景 sizeHint 抬景别：脸优先，否则沙丘/雪山/火山口这类场景
     // 会把池子里的近景全抬成全景（180 个场景里 123 个 hint ≥ 全景），排出来满屏远景。
     const stageSizeOpt = sceneAct && motionStyle === 'stage' ? { ignoreHint: true } : undefined;
@@ -2673,9 +2688,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
         size: sbShot.sizeCn,
       };
       // 产品特写用产品模板；勾了随机换背景时把默认「同一间房」模板换成「灰底替换成场景」模板（手改过的模板不动）
-      const tplUse = voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
-        : (voice && voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE
-          : tpl;
+      // Pika 导演台勾了背景锁定：默认模板整段换成锁景模板（场地＝图1，不给模型重建舞台的入口）
+      const tplUse = bgCompTpl ? PIKA_BG_COMP_TEMPLATE
+        : voice && vo?.kind === 'product' ? DEFAULT_VOICE_PROMPT_PRODUCT
+          : (voice && voBgOn && tpl === DEFAULT_VOICE_PROMPT) ? DEFAULT_VOICE_PROMPT_SCENE
+            : tpl;
       // 首尾帧模式用全英文模板：故事/动线/运镜都是英文句，混进旧的中文模板会把整段读成台词
       const tplSb = (story && (flf || table) && tpl === DEFAULT_STORY_PROMPT) ? DEFAULT_STORYBOARD_PROMPT : tpl;
       const rawPrompt = (sceneAct || stage || voice) ? fillSceneActPrompt(tplUse, m, beatText)
@@ -2814,11 +2831,12 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       setShots(next); persist({ shots: next });
       return;
     }
-    const ms = buildMotions(shots.length, {
+    const msRaw = buildMotions(shots.length, {
       style: motionStyle, energy: motionEnergy, seed: freshSeed(),
-      sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
+      sizes: ((stage && stageDuet) || (sceneAct && sceneDuet)) ? STAGE_DUET_SIZES : (bgLockOn ? PIKA_BG_LOCK_SIZES : undefined),
       angles: stage ? stageCamSel : undefined,
     });
+    const ms = bgLockOn ? msRaw.map(bgLockMotion) : msRaw;
     const next = shots.map((s, i) => ({
       ...s,
       ...applyMotion(s, sceneAct
@@ -2864,19 +2882,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
       setShots(next); persist({ shots: next });
       return;
     }
-    let m = buildMotions(1, {
-      style: motionStyle, energy: motionEnergy, seed: (freshSeed() ^ (idx * 7919)) >>> 0,
-      sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
-      angles: stage ? stageCamSel : undefined,
-    })[0];
-    // 骰子偶尔会抽回原来那条，重试几次，避免「点了没反应」的错觉
-    for (let k = 0; k < 4 && m.text === shot.motion; k++) {
-      m = buildMotions(1, {
-        style: motionStyle, energy: motionEnergy, seed: (freshSeed() + (k + 1) * 104729) >>> 0,
-        sizes: (stage && stageDuet) || (sceneAct && sceneDuet) ? STAGE_DUET_SIZES : undefined,
+    // 背景锁定时景别池收窄，且每条运镜都压成「纯构图 + 机位 + 运动」
+    const pickM = (sd: number) => {
+      const raw = buildMotions(1, {
+        style: motionStyle, energy: motionEnergy, seed: sd,
+        sizes: ((stage && stageDuet) || (sceneAct && sceneDuet)) ? STAGE_DUET_SIZES : (bgLockOn ? PIKA_BG_LOCK_SIZES : undefined),
         angles: stage ? stageCamSel : undefined,
       })[0];
-    }
+      return bgLockOn ? bgLockMotion(raw) : raw;
+    };
+    let m = pickM((freshSeed() ^ (idx * 7919)) >>> 0);
+    // 骰子偶尔会抽回原来那条，重试几次，避免「点了没反应」的错觉
+    for (let k = 0; k < 4 && m.text === shot.motion; k++) m = pickM((freshSeed() + (k + 1) * 104729) >>> 0);
     // 场景×动作版：按场景的景别下限（地标要够远）把镜头拉开，动作幅度也吃得下；
     // 但「🏛 舞台」风格例外——脸优先，不认场景下限，否则单镜一换就跳到全景
     if (sceneAct) m = sceneMotion(m, shot.sceneId, motionStyle === 'stage' ? { ignoreHint: true } : undefined);
@@ -4113,7 +4130,7 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
           ? (sceneMode === 'plate' ? '锁景：场景空景 + 人物抠像合成 → 1 张合成图' : '造景：只交人物图，场景写进提示词')
           : pika
             ? (bgLock && bgRef
-              ? '背景锁定：人物抠像合进连进来的背景图 → 只交 1 张合成图（姿态锁定另压一条坐姿 / 道具约束）'
+              ? '背景锁定：人物抠像合进连进来的背景图 → 只交 1 张合成图（姿态锁定另压一条坐姿 / 道具约束，景别收到近景~中景）'
               : (bgRef ? '背景图只作参考对象：勾「🖼 背景锁定」才会抠像合成、真上镜' : '参考图直传（图1 人物），不做合成'))
             : '参考图直传（图1 人物 / 双人合影），不做合成';
   const pathPrompt = voice
@@ -4121,7 +4138,9 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
     : story
       ? '故事句（本镜 画面描述 + 动作描述）+ 运镜 + 单镜内不切镜，全英文'
       : (pika && bgLock && bgRef)
-        ? '锁脸句 + 本镜动作 / 机位（场景句不注入，场地由背景图决定）'
+        ? (bgCompTpl
+          ? '整段锁景模板：场地＝图1 合成图（地面/墙体/陈设/光向照旧），景别句只留取景范围 + 机位 + 运动，场景句不注入'
+          : '锁脸句 + 本镜动作 / 机位 + 背景锁句（模板被手改过，退回追加句；场地由背景图决定）')
         : '人物锁脸句 + 场景句（命中预设＝细化英文场景，含空间 / 占比 / 材质 / 天气 / 光影 / 色调 / 镜头 / 机位 / 光圈 / 景深）+ 本镜 动作 / 表情 / 道具 + 运镜，全英文';
   const pathEngine = videoBackend === 'tela'
     ? 'tela 本机 serve（档位 pika6 ＝ fl2va + Pika LoRA）：不锁口型、不吃首尾帧，画质用来对照'
@@ -4426,9 +4445,11 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
                 <b>姿态</b>{poseLock ? '锁住：坐姿 / 盘腿 + 自带麦克风、吉他照参考图' : '不锁：身体按提示词自己动'}
                 {' · '}
                 <b>背景</b>{bgLock
-                  ? (bgRef ? '锁住：逐镜抠像合进你的背景图（场景预设已停用）' : '已勾但没连背景图 → 这一镜仍按文字场景')
+                  ? (bgRef ? '锁住：逐镜抠像合进你的背景图（场景预设停用，景别收到近景~中景，模板换成锁景版）' : '已勾但没连背景图 → 这一镜仍按文字场景')
                   : '不锁：按场景预设 / 文字造景'}
-                {bgLock && bgRef ? ' · 合成用 pose 版同一张人物图，同素材有缓存，第二镜起不再合成' : ''}
+                {bgLock && bgRef ? (bgCompTpl
+                  ? ' · 提示词整段换成锁景模板：场地只认合成好的图1，景别句里的环境描述已摘掉'
+                  : ' · 模板被手改过：退回追加背景锁句（想更稳就把模板恢复默认）') : ''}
               </div>
             </>
           )}

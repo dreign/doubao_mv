@@ -10,7 +10,10 @@
  *  6) 场景预设 18 条都有细化英文句，且每条都写到 空间/占比/材质/天气/光影/色调/镜头/机位/光圈/景深；
  *  7) 场景文本命中预设时 scenePromptText 返回英文细化句，自定义文本原样返回。
  */
-import { applyPikaLocks, POSE_LOCK_LINE, BG_LOCK_LINE } from '../src/stagecanvas';
+import {
+  applyPikaLocks, POSE_LOCK_LINE, BG_LOCK_LINE,
+  PIKA_BG_COMP_TEMPLATE, PIKA_BG_LOCK_SIZES, bgLockMotion,
+} from '../src/stagecanvas';
 import { SCENE_PRESETS, scenePromptText, matchScenePreset } from '../src/scenes';
 
 let bad = 0;
@@ -29,8 +32,10 @@ const poseOnly = applyPikaLocks(base, true, false);
 ok(poseOnly.includes(POSE_LOCK_LINE), '姿态锁定没插进去');
 ok(!poseOnly.includes(BG_LOCK_LINE), '只开姿态却带上了背景锁句');
 ok(poseOnly.startsWith(base), '锁定句应接在原文后面，不能改写原文');
-ok(poseOnly.includes('seated') && poseOnly.includes('folded legs'), '姿态句没提坐姿/盘腿');
-ok(poseOnly.includes('microphone stand') && poseOnly.includes('guitar'), '姿态句没提自带麦克风/吉他');
+ok(poseOnly.includes('坐下的姿势') && poseOnly.includes('盘腿'), '姿态句没提坐姿/盘腿');
+ok(poseOnly.includes('麦克风支架') && poseOnly.includes('吉他'), '姿态句没提自带麦克风/吉他');
+ok(!/[a-zA-Z]{3,}/.test(POSE_LOCK_LINE), '姿态句还是英文（中文模板里混英文会被当成另一段描述）');
+ok(!/[a-zA-Z]{3,}/.test(BG_LOCK_LINE), '背景兜底句还是英文');
 
 // 3. 两条都开：姿态在前、背景在后
 const both = applyPikaLocks(base, true, true);
@@ -73,6 +78,29 @@ ok(scenePromptText('') === '', '空场景应返回空串');
 // 高亮匹配仍按中文 desc 走（不能因为加了 en 就匹配不上）
 ok(matchScenePreset(p0.desc)?.id === p0.id, 'chips 匹配失效');
 ok(matchScenePreset(p0.en || '') === undefined, '英文句不该被当成预设文本');
+
+// 8. 背景锁定：模板级锁景 + 景别收窄（背景图锁定不稳的根因就在这里）
+ok(PIKA_BG_COMP_TEMPLATE.includes('{motion}'), '锁景模板缺 {motion} 槽位');
+for (const k of ['图1', '原样保留', '不新增家具、道具与人物', '光的方向、色温', '不换场地']) {
+  ok(PIKA_BG_COMP_TEMPLATE.includes(k), `锁景模板缺关键约束：${k}`);
+}
+ok(!PIKA_BG_COMP_TEMPLATE.includes('{scene}'), '锁景模板不该再留 {scene}（场地只认图1）');
+ok(PIKA_BG_COMP_TEMPLATE.includes('张嘴唱歌'), '锁景模板缺演唱指令（人物会全程闭嘴）');
+ok(!PIKA_BG_LOCK_SIZES.includes('全景') && !PIKA_BG_LOCK_SIZES.includes('大全景'), '锁景景别池里不该有全景/大全景');
+ok(PIKA_BG_LOCK_SIZES.length >= 6, '锁景景别池太窄，会来回撞同一个景别');
+
+// 景别句里的环境描述必须被摘掉（不然会和背景图打架）
+const mWide = { label: '全景', size: '全景', angle: '正面平视机位，镜头与眼睛同高', move: '镜头缓缓推近',
+  text: '全景，人物全身完整入镜，头顶与脚下都留出空间，上方是成片的屋顶、街道与天空' };
+const mTrim = bgLockMotion(mWide as any);
+ok(mTrim.text.startsWith('中全景'), '全景没有被压到中全景');
+ok(!/屋顶|街道|天空/.test(mTrim.text), '锁景后的运镜里还留着环境描述');
+ok(mTrim.text.includes('正面平视机位') && mTrim.text.includes('镜头缓缓推近'), '锁景后丢了机位 / 运动');
+
+const mClose = bgLockMotion({ size: '近景', angle: '三四侧', move: '手持轻晃',
+  text: '近景，取景从头顶到锁骨，人物上半身占满画面，身后仍能看出所处的环境' } as any);
+ok(mClose.text.startsWith('近景'), '近景被改了景别');
+ok(!mClose.text.includes('所处的环境'), '近景的环境描述没摘掉');
 
 if (bad) { console.error(`\n${bad} 条断言失败：\n` + fails.join('\n')); process.exit(1); }
 console.log('Pika 姿态/背景锁定 + 场景细化：全部断言通过');
