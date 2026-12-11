@@ -170,7 +170,8 @@ export const api = {
 
   /** 拼接成片：多段镜头 concat + 铺原曲起点 + 可选片名/淡入淡出 */
   stitch: (payload: {
-    clips: string[]; audio: string; start: string | number;
+    clips: Array<string | { url: string; start?: string | number; seconds?: number }>;
+    audio: string; start: string | number;
     fade?: number; title?: string; outputName?: string;
   }) => request<{
     name: string; output: string; url: string; width: number; height: number;

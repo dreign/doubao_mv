@@ -3302,12 +3302,18 @@ function BotStageNodeInner({ duo = false, pika = false, story = false, sceneAct 
   };
 
   const doStitch = async (list: BotShot[]) => {
-    const clips = list.filter((s) => s.url).map((s) => s.url!);
+    // 每镜带上自己的原曲区间：服务端按区间裁视频、按区间切音轨再拼，
+    // 这样即使单镜因为 H3 帧数网格多出 1~2 帧（5s → 124 帧 ≈ 5.17s），也不会逐镜累计成音画漂移。
+    const clips = list.filter((s) => s.url).map((s) => ({
+      url: s.url!,
+      start: s.start || start,
+      seconds: s.seconds,
+    }));
     if (!clips.length || !assets.audio?.path) return;
     // 有镜头没出片还硬合：拼接是按顺序顺次排的，缺一段后面所有画面都会提前，音轨立刻错位
     const gaps = list.filter((s) => !s.url);
     if (gaps.length) {
-      setNotice(`⚠ 还有 ${gaps.length} 镜没出片（镜${gaps.map((s) => s.n).join('、')}）：成片会短 ${gaps.reduce((a, s) => a + s.seconds, 0)} 秒，从缺口起音画错位`);
+      setNotice(`⚠ 还有 ${gaps.length} 镜没出片（镜${gaps.map((s) => s.n).join('、')}）：对应原曲区间也会一起缺掉，成片会短 ${gaps.reduce((a, s) => a + s.seconds, 0)} 秒`);
     }
     setStitching(true);
     try {
@@ -5512,7 +5518,11 @@ export function StitchNode() {
       const staged = Array.isArray(src?.data?.shots) ? src.data.shots : [];
       const expanded = staged
         .filter((s: any) => s?.url && s.status === 'done')
-        .map((s: any) => ({ url: s.url as string, name: s.name || `镜${s.n}`, from: `${src?.data?.label || e.source} · 镜${s.n}` }));
+        .map((s: any) => ({
+          url: s.url as string, name: s.name || `镜${s.n}`, from: `${src?.data?.label || e.source} · 镜${s.n}`,
+          // 带上本镜的原曲区间：拼接端按区间切音轨，才不会因为 H3 帧数网格（5s→124帧）越拼越偏
+          start: s.start as string | undefined, seconds: s.seconds as number | undefined,
+        }));
       if (expanded.length) return expanded;
       const r = wfResults[e.source];
       return r ? [{
@@ -5538,7 +5548,7 @@ export function StitchNode() {
     setBusy(true); setError(''); setResult(null);
     try {
       const r = await api.stitch({
-        clips: clips.map((c) => c.url),
+        clips: clips.map((c) => ({ url: c.url, start: (c as any).start, seconds: (c as any).seconds })),
         audio: assets.audio.path, start, title, fade,
         outputName: String(nodeData?.outputName || '拼接成片'),
       });
@@ -5584,7 +5594,10 @@ export function StitchNode() {
         </>
       )}
       {auto.length > 0 && (
-        <div className="muted tiny-text">{auto.length} 段来自连线（按连线顺序），想换片段请断开对应连线</div>
+        <div className="muted tiny-text">{auto.length} 段来自连线（按连线顺序），想换片段请断开对应连线；从导演台连过来的镜头会带上每镜原曲区间，音轨按区间切，不会越拼越偏</div>
+      )}
+      {!auto.length && manual.length > 0 && (
+        <div className="muted tiny-text">手动挑选的片段没有原曲区间，只能按片段时长顺序铺整曲：每镜比原曲多出约 0.17 秒时会累计错位</div>
       )}
 
       <div className="param-grid mt8">

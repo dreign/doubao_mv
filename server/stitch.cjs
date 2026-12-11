@@ -74,26 +74,45 @@ function pickFont() {
 function stitch({ clips, audio, start = 0, fade = 0.6, title = '', outputName = 'stitch', workspace, outputsDir }) {
   const t0 = Date.now();
   if (!Array.isArray(clips) || !clips.length) throw new Error('至少需要 1 段镜头');
-  const files = clips.map((c) => resolveFile(c, workspace, outputsDir));
   if (!audio) throw new Error('缺少原曲（用于铺音轨）');
+
+  // 兼容两种入参：'路径'（旧行为：音轨从 start 起连续铺）或 {url,start,seconds}（按每镜原曲区间逐段切）
+  const items = clips.map((c) => {
+    const isObj = c && typeof c === 'object';
+    const raw = isObj ? (c.url || c.file || c.path) : c;
+    if (!raw) throw new Error('片段路径为空');
+    const sec = isObj ? Number(c.seconds) : NaN;
+    const st = isObj ? parseTime(c.start) : null;
+    return {
+      file: resolveFile(raw, workspace, outputsDir),
+      start: isObj && Number.isFinite(st) ? st : null,
+      seconds: Number.isFinite(sec) && sec > 0 ? sec : null,
+    };
+  });
   const audioFile = resolveFile(audio, workspace, outputsDir);
 
-  const metas = files.map((f) => ({ file: f, ...probe(f) }));
+  const metas = items.map((it) => ({ ...it, ...probe(it.file) }));
   for (const m of metas) {
     if (!m.width || !m.height) throw new Error(`读不到画面尺寸：${path.basename(m.file)}`);
     if (!m.duration) throw new Error(`读不到时长：${path.basename(m.file)}`);
   }
+  // 每镜都带原曲区间 → 音画按同一区间对齐（视频裁到区间长度、音轨逐段切再拼）；
+  // 否则退回旧行为：视频按真实时长累加、音轨从 start 连续铺（H3 帧数网格会让每镜多出约 0.167s，累计漂移）
+  const ranged = metas.every((m) => m.start !== null && m.seconds !== null);
   const W = metas[0].width;
   const H = metas[0].height;
-  const total = +metas.reduce((a, m) => a + m.duration, 0).toFixed(3);
+  const total = ranged
+    ? +metas.reduce((a, m) => a + m.seconds, 0).toFixed(3)
+    : +metas.reduce((a, m) => a + m.duration, 0).toFixed(3);
   const fps = 24;
   const fadeSec = Math.min(Math.max(Number(fade) || 0, 0), Math.min(2, total / 4));
 
   const parts = [];
   metas.forEach((m, i) => {
+    const cut = ranged ? `,trim=duration=${m.seconds.toFixed(3)},setpts=PTS-STARTPTS` : '';
     parts.push(
       `[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,` +
-      `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p[v${i}]`,
+      `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p${cut}[v${i}]`,
     );
   });
   parts.push(`${metas.map((_, i) => `[v${i}]`).join('')}concat=n=${metas.length}:v=1:a=0[vc]`);
@@ -114,19 +133,36 @@ function stitch({ clips, audio, start = 0, fade = 0.6, title = '', outputName = 
   if (post.length) parts.push(`[vc]${post.join(',')}[vout]`);
   const vmap = post.length ? '[vout]' : '[vc]';
 
+  const aIdx = metas.length;
+  if (ranged) {
+    // 原曲按每镜区间切开再顺序拼接：第 k 镜的画面区间 == 第 k 镜的音轨区间
+    parts.push(`[${aIdx}:a]asplit=${metas.length}${metas.map((_, i) => `[s${i}]`).join('')}`);
+    metas.forEach((m, i) => {
+      const end = (m.start + m.seconds).toFixed(3);
+      parts.push(`[s${i}]atrim=start=${m.start.toFixed(3)}:end=${end},asetpts=PTS-STARTPTS[a${i}]`);
+    });
+    parts.push(`${metas.map((_, i) => `[a${i}]`).join('')}concat=n=${metas.length}:v=0:a=1[araw]`);
+  } else {
+    parts.push(`[${aIdx}:a]anull[araw]`);
+  }
+
   const af = [`apad`, `atrim=0:${total}`, `asetpts=N/SR/TB`];
   if (fadeSec > 0) {
     af.push(`afade=t=in:st=0:d=${fadeSec.toFixed(2)}`);
     af.push(`afade=t=out:st=${Math.max(0, total - fadeSec).toFixed(2)}:d=${fadeSec.toFixed(2)}`);
   }
-  parts.push(`[${metas.length}:a]${af.join(',')}[aout]`);
+  parts.push(`[araw]${af.join(',')}[aout]`);
 
   const fileName = `${safeName(outputName || 'stitch')}_${Date.now().toString(36).slice(-5)}.mp4`;
   const outFile = path.join(outputsDir, fileName);
 
   const args = ['-y', '-hide_banner', '-loglevel', 'error'];
-  for (const f of files) args.push('-i', f);
-  args.push('-ss', String(parseTime(start)), '-t', String(total), '-i', audioFile);
+  for (const m of metas) args.push('-i', m.file);
+  if (ranged) {
+    args.push('-i', audioFile);                 // 逐段 atrim 用原曲绝对时间
+  } else {
+    args.push('-ss', String(parseTime(start)), '-t', String(total), '-i', audioFile);
+  }
   args.push(
     '-filter_complex', parts.join(';'),
     '-map', vmap, '-map', '[aout]',
@@ -143,7 +179,7 @@ function stitch({ clips, audio, start = 0, fade = 0.6, title = '', outputName = 
     width: W,
     height: H,
     duration: total,
-    clips: files.map((f) => path.basename(f)),
+    clips: metas.map((m) => path.basename(m.file)),
     start: parseTime(start),
     elapsed: +((Date.now() - t0) / 1000).toFixed(1),
   };
