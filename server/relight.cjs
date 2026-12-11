@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {
-  listWorkflows, objectInfo, toApiPrompt, comfyJson, extractOutputs, COMFY_OUTPUT,
+  listWorkflows, objectInfo, toApiPrompt, comfyJson, extractOutputs, COMFY_OUTPUT, COMFY_URL, copyToComfyInput,
 } = require('./workflow_lib.cjs');
 
 const EDIT_WF = 'Qwen2.1-Turbo-改图';
@@ -64,11 +64,9 @@ async function relightComposite({ image, prompt, width, height, seed, outputsDir
   const oi = await objectInfo();
   const first = toApiPrompt(ui, oi, {}).prompt;
 
-  // 图片进 ComfyUI 输入目录，文件名要能被 LoadImage 看到
-  const COMFY_INPUT = process.env.COMFY_INPUT || 'C:\\Users\\Administrator\\ComfyUI-Shared\\input';
-  fs.mkdirSync(COMFY_INPUT, { recursive: true });
-  const inName = `mvrelit_${tag}.png`;
-  fs.copyFileSync(image, path.join(COMFY_INPUT, inName));
+  // 图片进 ComfyUI：走 HTTP 上传，input 目录由 ComfyUI 自己的启动参数决定。
+  // 以前直接拷到本机 COMFY_INPUT 常量路径，ComfyUI 换过启动参数后那份拷贝它看不见，LoadImage 会 400。
+  const inName = await copyToComfyInput(image);
 
   const patch = {};
   const put = (id, inputs) => { if (id) patch[id] = { ...(patch[id] || {}), ...inputs }; };
@@ -129,10 +127,19 @@ async function relightComposite({ image, prompt, width, height, seed, outputsDir
     const outs = extractOutputs(entry);
     const img = outs.find((f) => /\.(png|jpg|jpeg|webp)$/i.test(f.filename) && f.type !== 'temp');
     if (!img) continue;
-    const src = path.join(COMFY_OUTPUT, img.subfolder || '', img.filename);
-    if (!fs.existsSync(src)) continue;
+    const qs = new URLSearchParams({ filename: img.filename, subfolder: img.subfolder || '', type: img.type || 'output' });
+    let buf = null;
+    try {
+      const r = await fetch(`${COMFY_URL}/view?${qs}`, { signal: AbortSignal.timeout(120000) });
+      if (r.ok) buf = Buffer.from(await r.arrayBuffer());
+    } catch { /* 退回本地 output 目录 */ }
+    if (!buf || buf.length < 1024) {
+      const src = path.join(COMFY_OUTPUT, img.subfolder || '', img.filename);
+      if (!fs.existsSync(src)) continue;
+      buf = fs.readFileSync(src);
+    }
     fs.mkdirSync(outputsDir, { recursive: true });
-    fs.copyFileSync(src, outPath);
+    fs.writeFileSync(outPath, buf);
     return { path: outPath, url, cached: false, file: name };
   }
   throw new Error('重打光超时（8 分钟没有出图）');

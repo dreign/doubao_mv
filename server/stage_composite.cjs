@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { comfyJson, COMFY_INPUT, COMFY_OUTPUT } = require('./workflow_lib.cjs');
+const { comfyJson, COMFY_INPUT, COMFY_OUTPUT, COMFY_URL, copyToComfyInput } = require('./workflow_lib.cjs');
 const { relightComposite } = require('./relight.cjs');
 
 const { pythonBin, ffmpegBin } = require('./bins.cjs');
@@ -39,9 +39,16 @@ function cacheTag(files, w, h) {
 const REMBG_MODELS = (process.env.COMFY_REMBG_MODEL || 'BEN2,Inspyrenet,RMBG-2.0,RMBG-1.4')
   .split(',').map((s) => s.trim()).filter(Boolean);
 
-async function cutout(personName, tag, model = REMBG_MODELS[0]) {
+/**
+ * 抠图：人物图先走 HTTP /upload/image 进 ComfyUI 真正的 input 目录，再提交。
+ * 以前是直接 copyFileSync 到 COMFY_INPUT 这个本地常量路径——ComfyUI 换了启动参数（本机现在是 F:\comfyui）之后，
+ * 那份拷贝落在旧目录，LoadImage 校验直接 400「Invalid image file: mvc_p_…」，整镜退回普通参考图（实测镜4）。
+ * 返回 ComfyUI 侧的产物标识 {filename, subfolder}，由调用方用 /view 取回，不再猜 output 目录。
+ */
+async function cutout(personPath, tag, model = REMBG_MODELS[0]) {
+  const upName = await copyToComfyInput(personPath);
   const graph = {
-    1: { class_type: 'LoadImage', inputs: { image: personName } },
+    1: { class_type: 'LoadImage', inputs: { image: upName } },
     2: {
       class_type: 'easy imageRemBg',
       inputs: { images: ['1', 0], rem_mode: model, image_output: 'Hide', save_prefix: 'mvc' },
@@ -88,7 +95,7 @@ async function cutout(personName, tag, model = REMBG_MODELS[0]) {
       };
       walk(entry.outputs || {});
       const png = found.find((f) => /\.png$/i.test(f.filename));
-      if (png) return path.join(COMFY_OUTPUT, png.subfolder || '', png.filename);
+      if (png) return { filename: png.filename, subfolder: png.subfolder || '' };
       throw new Error('抠图没有产出 PNG');
     }
   }
@@ -175,20 +182,20 @@ async function cutoutWithFallback(personName, tag) {
   const ptag = crypto.createHash('sha1')
     .update(`${path.basename(personFile)}:${pst.size}:${Math.round(pst.mtimeMs)}`)
     .digest('hex').slice(0, 10);
-  const pName = `mvc_p_${ptag}${path.extname(personFile) || '.png'}`;
-  if (!fs.existsSync(path.join(COMFY_INPUT, pName))) {
-    fs.copyFileSync(personFile, path.join(COMFY_INPUT, pName));
-  }
-
+  // 不再往本地 COMFY_INPUT 常量路径拷图：cutout 会走 HTTP 上传，ComfyUI 的 input 目录由它自己决定。
   // 「保留原图道具」：素材是棚拍纯色底时改用「纯色底键控」整图抠（立杆/支架不会被判成背景），
   // 非纯色底（真实场景照）键控不可靠，Python 那边会自动退回这张抠像图。
   // 所以两条路都要先抠一次——抠像命中缓存时不会再跑模型。
   const cutCache = path.join(outputsDir, `cut_${ptag}.png`);
   let cut = cutCache;
   if (!fs.existsSync(cutCache)) {
-    const c = await cutoutWithFallback(pName, ptag);
-    if (!fs.existsSync(c)) throw new Error('抠图产物找不到：' + c);
-    fs.copyFileSync(c, cutCache);
+    const png = await cutoutWithFallback(personFile, ptag);
+    const qs = new URLSearchParams({ filename: png.filename, subfolder: png.subfolder || '', type: 'output' });
+    const r = await fetch(`${COMFY_URL}/view?${qs}`, { signal: AbortSignal.timeout(120000) });
+    if (!r.ok) throw new Error(`取抠图产物失败：HTTP ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 1024) throw new Error(`抠图产物太小：${buf.length}B`);
+    fs.writeFileSync(cutCache, buf);
   }
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
@@ -251,11 +258,14 @@ async function cutoutOnGray({ person, width, height, outputsDir, mediaBase = '/m
   if (fs.existsSync(outPath)) return { path: outPath, url: `${mediaBase}/${encodeURIComponent(name)}`, cached: true };
 
   fs.mkdirSync(outputsDir, { recursive: true });
-  fs.mkdirSync(COMFY_INPUT, { recursive: true });
-  const pName = `mvc_${tag}_p${path.extname(person) || '.png'}`;
-  fs.copyFileSync(person, path.join(COMFY_INPUT, pName));
-
-  const cut = await cutout(pName, `${tag}_g`);
+  // cutout 自己会上传（HTTP），产物也从 /view 取回来落到本地，不再依赖 COMFY_INPUT/OUTPUT 的本地路径
+  const png = await cutout(person, `${tag}_g`);
+  const cutPath = path.join(outputsDir, `cut_${tag}.png`);
+  const qs = new URLSearchParams({ filename: png.filename, subfolder: png.subfolder || '', type: 'output' });
+  const r = await fetch(`${COMFY_URL}/view?${qs}`, { signal: AbortSignal.timeout(120000) });
+  if (!r.ok) throw new Error(`取抠图产物失败：HTTP ${r.status}`);
+  fs.writeFileSync(cutPath, Buffer.from(await r.arrayBuffer()));
+  const cut = cutPath;
   if (!fs.existsSync(cut)) throw new Error('抠图产物找不到：' + cut);
 
   const fgH = Math.round(H * 0.94);

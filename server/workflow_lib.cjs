@@ -751,6 +751,6 @@ function startRun(opts) {
 
 module.exports = {
   workflowDirs, listWorkflows, detectSlots, describeNodes, specsFor, readWidgets,
-  toApiPrompt, objectInfo,
+  toApiPrompt, objectInfo, copyToComfyInput,
   createRunStore, startRun, extractOutputs, comfyJson, clipAudio, COMFY_INPUT, COMFY_OUTPUT, COMFY_URL,
 };
